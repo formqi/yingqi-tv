@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
     private RoomLoadingView roomLoading;
     private FrameLayout playbackStage;
     private LinearLayout playbackDock;
-    private Button playbackBack, playbackButton, danmakuButton;
+    private Button playbackBack, playbackButton;
     private View lastPlaybackFocus;
     private final Runnable hidePlaybackMenu = this::hidePlaybackMenu;
     private DanmakuView danmakuView;
@@ -735,9 +735,7 @@ public final class MainActivity extends Activity {
         });
         playbackButton.setVisibility(View.GONE);
         controls.addView(playbackButton,chipSpace(dp(39)));
-        danmakuButton = button("弹幕", this::showDanmakuSettings);
-        danmakuButton.setVisibility(View.GONE);
-        controls.addView(danmakuButton,chipSpace(dp(39)));
+        controls.addView(button("弹幕", this::showDanmakuSettings),chipSpace(dp(39)));
         FrameLayout stage = playbackStage;
         playerView = new PlayerView(this);
         playerView.setUseController(false);
@@ -884,7 +882,6 @@ public final class MainActivity extends Activity {
     }
 
     private void connectDanmaku(LiveSource.Stream stream, ExoPlayer session) {
-        danmakuButton.setVisibility(View.GONE);
         String prefix = "https://www.kqt600.com/live/room/";
         if (stream.referer == null || !stream.referer.startsWith(prefix)
                 || !androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) return;
@@ -892,7 +889,6 @@ public final class MainActivity extends Activity {
         if (!room.matches("[0-9]{1,12}")) return;
         roomDanmaku = new RoomDanmaku(session,danmakuView,handler,chatWork,() -> KqtDanmaku.recent(room));
         if (danmakuEnabled) roomDanmaku.enable();
-        danmakuButton.setVisibility(View.VISIBLE);
     }
 
     private int readOption(SharedPreferences preferences, String key, int count) {
@@ -905,10 +901,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showDanmakuSettings() {
-        if (roomDanmaku == null) return;
         SharedPreferences preferences = getPreferences(MODE_PRIVATE);
         LinearLayout settings = column();
         settings.setPadding(dp(24),dp(4),dp(24),dp(5));
+        String description = roomDanmaku == null
+                ? "当前线路不支持弹幕。设置对支持弹幕的线路生效。"
+                : "设置对支持弹幕的线路生效。";
+        settings.addView(text(description,14,MUTED));
         Switch show = new Switch(this);
         show.setText("显示弹幕");
         show.setTextSize(16);
