@@ -4,15 +4,21 @@
 
 映栖台是个直播播放器。平时可以从频道里找比赛，也可以把常用的直播链接存到收藏里。
 
+## 首页
+
+![映栖台首页](docs/images/home.jpg)
+
 ## 下载 1.0
+
+安装文件也可以从 [GitHub Releases](https://github.com/formqi/yingqi-tv/releases/latest) 下载。
 
 | 设备 | 文件 | 怎么用 |
 | --- | --- | --- |
 | 安卓电视、电视盒子 | [电视版 APK](downloads/yingqi-android-tv-1.0.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
 | 安卓手机 | [手机版 APK](downloads/yingqi-android-mobile-1.0.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
-| Windows x64 | [Windows EXE](downloads/yingqi-windows-x64-1.0.exe) | 双击运行，在浏览器里打开映栖台。用完点页面上的「退出」 |
+| Windows x64 | [Windows EXE](downloads/yingqi-windows-x64-1.0.exe) | 双击 EXE，打开映栖台窗口 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。Windows 启动程序使用本机浏览器播放，建议用支持 HLS 的系统浏览器或较新的 Edge、Chrome。[文件校验值](downloads/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。Windows 版使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 在应用窗口内播放。[文件校验值](downloads/SHA256SUMS)
 
 ## 可以看什么
 
@@ -41,7 +47,7 @@ go test ./...
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H windowsgui" -o ../downloads/yingqi-windows-x64-1.0.exe .
 ```
 
-第三方组件各自适用原有许可。[安卓组件许可](app/src/main/assets/licenses) · [hls.js 许可](desktop/web/hls.LICENSE) · [Go 许可](desktop/third-party/go-LICENSE)
+第三方组件各自适用原有许可。[安卓组件许可](app/src/main/assets/licenses) · [hls.js 许可](desktop/web/hls.LICENSE) · [Windows 组件许可](desktop/third-party)
 
 ## 反馈
 

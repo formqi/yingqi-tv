@@ -1,0 +1,47 @@
+name: Publish release
+
+on:
+  push:
+    tags:
+      - 'release-*'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the Windows app window
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^release-', ''
+          ./.github/scripts/test-windows-window.ps1 "downloads/yingqi-windows-x64-$version.exe"
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and publish downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#release-}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          (cd downloads && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "映栖台 $version" --latest \
+            --notes-file docs/release-notes.md \
+            "downloads/yingqi-windows-x64-$version.exe" \
+            "downloads/yingqi-android-mobile-$version.apk" \
+            "downloads/yingqi-android-tv-$version.apk" \
+            downloads/SHA256SUMS

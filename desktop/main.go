@@ -11,17 +11,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,7 +90,8 @@ type app struct {
 
 func main() {
 	if err := start(); err != nil {
-		log.Fatal(err)
+		reportStartupError(err)
+		os.Exit(1)
 	}
 }
 
@@ -111,47 +109,44 @@ func start() error {
 	if err != nil {
 		return err
 	}
+	done := make(chan struct{})
+	var stop sync.Once
 	a := &app{
 		client:        publicHTTP(),
 		token:         "/" + hex.EncodeToString(random[:]),
 		favoritesPath: filepath.Join(config, "YingqiTV", "favorites.json"),
+		quit:          func() { stop.Do(func() { close(done) }) },
 	}
-	server := &http.Server{ReadHeaderTimeout: 5 * time.Second}
-	stopped := make(chan struct{})
-	var shutdown sync.Once
-	a.quit = func() {
-		shutdown.Do(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			_ = server.Shutdown(ctx)
-			close(stopped)
-		})
+	host := listener.Addr().String()
+	server := &http.Server{Handler: a.routes(host), ReadHeaderTimeout: 5 * time.Second}
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- server.Serve(listener)
+		a.quit()
+	}()
+
+	address := "http://" + host + a.token + "/"
+	var windowErr error
+	if len(os.Args) > 1 && os.Args[1] == "--no-open" {
+		fmt.Println(address)
+		<-done
+	} else {
+		windowErr = runNativeWindow(address, done)
 	}
-	server.Handler = a.routes(listener.Addr().String())
-	address := "http://" + listener.Addr().String() + a.token + "/"
-	fmt.Println(address)
-	if len(os.Args) < 2 || os.Args[1] != "--no-open" {
-		if err := openBrowser(address); err != nil {
-			return err
-		}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		_ = server.Close()
 	}
-	err = server.Serve(listener)
+	err = <-serveErr
+	if windowErr != nil {
+		return windowErr
+	}
 	if errors.Is(err, http.ErrServerClosed) {
-		<-stopped
 		return nil
 	}
 	return err
-}
-
-func openBrowser(address string) error {
-	switch runtime.GOOS {
-	case "windows":
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", address).Start()
-	case "darwin":
-		return exec.Command("open", address).Start()
-	default:
-		return exec.Command("xdg-open", address).Start()
-	}
 }
 
 func (a *app) routes(host string) http.Handler {
