@@ -1,0 +1,1175 @@
+package local.footballroom.tv;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.text.InputType;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.*;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.PlayerView;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.qrcode.QRCodeWriter;
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import static local.footballroom.tv.TvDesign.*;
+
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+public final class MainActivity extends Activity {
+    private static final int PAGE_CARDS = 20;
+    private static final long PLAYBACK_MENU_TIMEOUT_MS = 3000;
+    private static final String[] DANMAKU_COLOR_NAMES = {"白色","紫色","青色","黄色"};
+    private static final int[] DANMAKU_COLORS = {Color.WHITE,0xffd5bcff,0xff82efcd,0xffffdf72};
+    private static final String[] DANMAKU_AREA_NAMES = {"上方 1/3","上半屏","全屏"};
+    private static final float[] DANMAKU_AREAS = {1f / 3,0.5f,1f};
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final PosterCache posters = new PosterCache(handler);
+    private final Runnable renderCatalog = this::renderIfLive;
+    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private final LinkedHashSet<String> saved = new LinkedHashSet<>();
+    private final Map<String,String> customNames = new LinkedHashMap<>();
+    private final Map<String,String> automaticNames = new LinkedHashMap<>();
+    private final LinkedHashSet<String> requestedNames = new LinkedHashSet<>();
+    private final ExecutorService chatWork = Executors.newSingleThreadExecutor();
+    private final ExecutorService favoriteWork = Executors.newSingleThreadExecutor();
+    private final ExecutorService catalogWork = Executors.newFixedThreadPool(5);
+    private final Map<String, List<SportsCatalog.Event>> directory = new LinkedHashMap<>();
+    private final Map<String, String> feedErrors = new LinkedHashMap<>();
+    private final LinkedHashSet<String> loading = new LinkedHashSet<>();
+    private final Map<String, Button> tabs = new LinkedHashMap<>();
+    private String sport = "足球", source = SportsCatalog.ALL, query = "", competition = Competition.ALL;
+    private int visibleCards = PAGE_CARDS;
+    private Button liveNavigation, savedNavigation, searchButton, sourcesButton, competitionButton, refreshButton, manageFavoritesButton;
+    private HorizontalScrollView sourceScroll;
+    private static final int CONTENT_LEFT = 22;
+    private static final int CONTENT_RIGHT = 22;
+    private ScrollView cardScroll;
+    private LinearLayout sportsFilters, sourceFilters;
+    private final Map<String,Button> sourceChips = new LinkedHashMap<>();
+    private TextView summary;
+    private boolean showSaved;
+    private List<LiveSource.Stream> streams = new ArrayList<>();
+    private LinearLayout page, list;
+    private TextView notice;
+    private PhoneLink phone;
+    private ExoPlayer player;
+    private PlayerView playerView;
+    private RoomLoadingView roomLoading;
+    private FrameLayout playbackStage;
+    private LinearLayout playbackDock;
+    private Button playbackBack, playbackButton, danmakuButton;
+    private View lastPlaybackFocus;
+    private final Runnable hidePlaybackMenu = this::hidePlaybackMenu;
+    private DanmakuView danmakuView;
+    private RoomDanmaku roomDanmaku;
+    private boolean danmakuEnabled;
+    private int danmakuColor, danmakuArea;
+    private int roomRequest, line;
+    private boolean watching;
+    private boolean mobile;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        mobile = getResources().getBoolean(R.bool.mobile_app);
+        try {
+            TlsSupport.installForLegacyAndroid(this);
+        } catch (Exception ex) {
+            android.util.Log.w("YingqiTV", "Could not update legacy TLS trust", ex);
+        }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        try {
+            JSONArray links = new JSONArray(getPreferences(MODE_PRIVATE).getString("links", "[]"));
+            for (int i = 0; i < links.length(); i++) {
+                String url = links.optString(i);
+                if (LiveSource.valid(url)) saved.add(url);
+            }
+        } catch (org.json.JSONException ex) {
+            android.util.Log.w("YingqiTV", "Could not read local favorites", ex);
+        }
+        readFavoriteNames("favoriteCustomNames",customNames);
+        readFavoriteNames("favoriteAutomaticNames",automaticNames);
+        SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        danmakuEnabled = preferences.getBoolean("danmakuEnabled",true);
+        danmakuColor = readOption(preferences,"danmakuColor",DANMAKU_COLORS.length);
+        danmakuArea = readOption(preferences,"danmakuArea",DANMAKU_AREAS.length);
+        showHome();
+        refresh();
+    }
+
+    private void showHome() {
+        watching = false;
+        roomRequest++;
+        releasePlayer();
+        getWindow().getDecorView().setSystemUiVisibility(5894);
+        page = column();
+        page.setBackgroundColor(BG);
+        int margin = mobile ? 12 : CONTENT_LEFT;
+        page.setPadding(dp(margin),dp(10),dp(mobile ? 12 : CONTENT_RIGHT),dp(7));
+        setContentView(page);
+        LinearLayout nav = homeNavigation();
+        page.addView(mobile ? horizontalScroller(nav) : nav,new LinearLayout.LayoutParams(-1,dp(53)));
+        page.addView(divider());
+
+        LinearLayout header = mobile ? column() : row();
+        header.setGravity(mobile ? Gravity.START : Gravity.CENTER_VERTICAL);
+        LinearLayout actions = mobile ? row() : header;
+        LinearLayout heading = column();
+        summary = text("",29,TEXT);
+        summary.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        heading.addView(summary);
+        notice = text("",12,MUTED);
+        heading.addView(notice);
+        header.addView(heading,mobile ? new LinearLayout.LayoutParams(-1,-2) : new LinearLayout.LayoutParams(0,-2,1));
+        if (mobile) {
+            LinearLayout.LayoutParams actionSpace = new LinearLayout.LayoutParams(-1,-2);
+            actionSpace.topMargin = dp(8);
+            header.addView(actions,actionSpace);
+        }
+        searchButton = button("搜索",this::showSearch);
+        actions.addView(searchButton,chipSpace(dp(42)));
+        sourcesButton = button("信号源",this::selectSource);
+        actions.addView(sourcesButton,chipSpace(dp(42)));
+        refreshButton = button("刷新",this::refresh);
+        actions.addView(refreshButton,chipSpace(dp(42)));
+        manageFavoritesButton = button("管理收藏",this::manageFavorites);
+        actions.addView(manageFavoritesButton,chipSpace(dp(42)));
+        LinearLayout.LayoutParams headerSpace = new LinearLayout.LayoutParams(-1,-2);
+        headerSpace.setMargins(dp(4),dp(10),0,dp(6));
+        page.addView(header,headerSpace);
+
+        sportsFilters = row();
+        sportsFilters.setPadding(dp(4),0,0,dp(3));
+        tabs.clear();
+        for (String name : new String[]{"全部","足球","篮球","电竞"}) {
+            Button tab = button(name,() -> {
+                if (!sport.equals(name)) competition = Competition.ALL;
+                sport = name;
+                showSaved = false;
+                source = SportsCatalog.ALL;
+                resetListing();
+            });
+            tabs.put(name,tab);
+            sportsFilters.addView(tab,chipSpace(dp(39)));
+        }
+        competitionButton = button("赛事筛选",this::selectCompetition);
+        sportsFilters.addView(competitionButton,chipSpace(dp(39)));
+        if (mobile) page.addView(horizontalScroller(sportsFilters),new LinearLayout.LayoutParams(-1,dp(44)));
+        else page.addView(sportsFilters);
+        sourceScroll = new HorizontalScrollView(this);
+        sourceScroll.setHorizontalScrollBarEnabled(false);
+        sourceFilters = row();
+        sourceFilters.setPadding(dp(4),0,0,0);
+        sourceFilters.setGravity(Gravity.CENTER_VERTICAL);
+        sourceScroll.addView(sourceFilters);
+        page.addView(sourceScroll,new LinearLayout.LayoutParams(-1,dp(39)));
+        sourceChips.clear();
+
+        cardScroll = new ScrollView(this);
+        cardScroll.setFillViewport(true);
+        list = column();
+        list.setPadding(0,dp(7),0,dp(13));
+        cardScroll.addView(list);
+        page.addView(cardScroll,new LinearLayout.LayoutParams(-1,0,1));
+        populate();
+        if (showSaved) savedNavigation.requestFocus();
+        else tabs.get(sport).requestFocus();
+    }
+
+    private LinearLayout homeNavigation() {
+        LinearLayout navigation = row();
+        navigation.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.yingqi_mark);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        navigation.addView(mark,new LinearLayout.LayoutParams(dp(34),dp(34)));
+        TextView brand = text(getString(R.string.app_name),17,TEXT);
+        brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        brand.setPadding(dp(9),0,dp(mobile ? 9 : 26),0);
+        navigation.addView(brand);
+        liveNavigation = button(getString(R.string.nav_channels),() -> { showSaved = false; resetListing(); });
+        savedNavigation = button("收藏",() -> { showSaved = true; resetListing(); });
+        navigation.addView(liveNavigation,chipSpace(dp(37)));
+        navigation.addView(savedNavigation,chipSpace(dp(37)));
+        navigation.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        Button addLink = button(mobile ? "添加链接" : getString(R.string.add_live_link),
+                mobile ? this::showMobileLink : this::showPairing);
+        addLink.setContentDescription(getString(R.string.add_live_link));
+        navigation.addView(addLink,chipSpace(dp(37)));
+        return navigation;
+    }
+
+    private View divider() {
+        View rule = new View(this);
+        rule.setBackgroundColor(BORDER);
+        rule.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(1)));
+        return rule;
+    }
+
+    private LinearLayout.LayoutParams chipSpace(int height) {
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2,height);
+        space.setMargins(0,0,dp(5),0);
+        return space;
+    }
+
+    private void resetListing() {
+        visibleCards = PAGE_CARDS;
+        cardScroll.scrollTo(0,0);
+        populate();
+    }
+
+    private boolean supportsSport(String provider) {
+        return "全部".equals(sport) || "电竞".equals(sport) == EsportsCatalog.handles(provider);
+    }
+
+    private void selectInlineSource(String provider) {
+        source = provider;
+        resetListing();
+    }
+
+    private void renderSourceChips() {
+        for (String provider : SportsCatalog.SOURCES) {
+            if (sourceChips.containsKey(provider)) continue;
+            if (sourceChips.isEmpty()) {
+                Button all = button("全部",() -> selectInlineSource(SportsCatalog.ALL));
+                sourceChips.put(SportsCatalog.ALL,all);
+                sourceFilters.addView(all,chipSpace(dp(35)));
+            }
+            Button chip = button(provider,() -> selectInlineSource(provider));
+            chip.setTextSize(12);
+            sourceChips.put(provider,chip);
+            sourceFilters.addView(chip,chipSpace(dp(35)));
+        }
+        for (Map.Entry<String,Button> entry : sourceChips.entrySet()) {
+            String provider = entry.getKey();
+            Button chip = entry.getValue();
+            boolean all = SportsCatalog.ALL.equals(provider);
+            chip.setVisibility(all || supportsSport(provider) ? View.VISIBLE : View.GONE);
+            chip.setSelected(source.equals(provider));
+            if (all) continue;
+            int status = loading.contains(provider) ? 0xffe5b773 : feedErrors.containsKey(provider) ? 0xffff9099
+                    : directory.containsKey(provider) ? LIVE : MUTED;
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(status);
+            dot.setSize(dp(5),dp(5));
+            dot.setBounds(0,0,dp(5),dp(5));
+            chip.setCompoundDrawables(dot,null,null,null);
+            chip.setCompoundDrawablePadding(dp(6));
+            chip.setContentDescription(provider + (loading.contains(provider) ? "，加载中"
+                    : feedErrors.containsKey(provider) ? "，暂不可用" : directory.containsKey(provider) ? "，已连接" : ""));
+        }
+    }
+
+    private void showSearch() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("球队、联赛或主播");
+        input.setText(query);
+        input.setSelectAllOnFocus(true);
+        LinearLayout field = column();
+        field.setPadding(dp(23),0,dp(23),0);
+        field.addView(input);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("搜索直播")
+                .setView(field)
+                .setNeutralButton("清除",(d,w) -> { query = ""; resetListing(); })
+                .setNegativeButton("取消",null)
+                .setPositiveButton("搜索",(d,w) -> applySearch(input)).create();
+        input.setOnEditorActionListener((view,action,event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            dialog.dismiss();
+            applySearch(input);
+            return true;
+        });
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        dialog.show();
+    }
+
+    private void applySearch(EditText input) {
+        query = input.getText().toString().trim();
+        showSaved = false;
+        resetListing();
+    }
+
+    private void renderIfLive() {
+        if (!isDestroyed() && !watching && !showSaved) populate();
+    }
+
+    private void populate() {
+        View focused = getCurrentFocus();
+        Object focusTag = focused == null ? null : focused.getTag();
+        int scrollOffset = cardScroll.getScrollY();
+        list.removeAllViews();
+        liveNavigation.setSelected(!showSaved);
+        savedNavigation.setSelected(showSaved);
+        for (Map.Entry<String,Button> tab : tabs.entrySet()) {
+            tab.getValue().setSelected(tab.getKey().equals(sport));
+        }
+        summary.setText(showSaved ? "我的收藏" : getString(R.string.on_air));
+        searchButton.setText(query.isEmpty() ? "搜索" : "搜索中");
+        searchButton.setContentDescription(query.isEmpty() ? "搜索" : "搜索：" + query);
+        searchButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        sourcesButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        refreshButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        manageFavoritesButton.setVisibility(showSaved && !saved.isEmpty() ? View.VISIBLE : View.GONE);
+        competitionButton.setText(Competition.ALL.equals(competition) ? "赛事筛选" : "赛事 · " + competition);
+        competitionButton.setSelected(!Competition.ALL.equals(competition));
+        sportsFilters.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        sourceScroll.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        if (showSaved) {
+            notice.setText(saved.size() + " 个房间或直播链接");
+            if (saved.isEmpty()) list.addView(text("还没有收藏。可以用「添加直播链接」保存房间或直播链接。",16,MUTED));
+            for (String url : saved) {
+                addFavorite(url);
+                lookupFavoriteName(url);
+            }
+        } else {
+            renderSourceChips();
+            Map<String,List<SportsCatalog.Event>> cards = new LinkedHashMap<>();
+            int connected = 0, pending = 0, unavailable = 0;
+            String search = query.toLowerCase(java.util.Locale.ROOT);
+            for (String provider : SportsCatalog.SOURCES) {
+                if (!supportsSport(provider)) continue;
+                if (!SportsCatalog.ALL.equals(source) && !source.equals(provider)) continue;
+                if (loading.contains(provider)) pending++;
+                if (feedErrors.containsKey(provider)) unavailable++;
+                else if (directory.containsKey(provider)) connected++;
+                List<SportsCatalog.Event> events = directory.get(provider);
+                if (events == null) continue;
+                for (SportsCatalog.Event event : events) {
+                    if (!"全部".equals(sport) && !sport.equals(event.sport)) continue;
+                    if (!Competition.ALL.equals(competition) && !competition.equals(event.competition)) continue;
+                    if (!(event.title + " " + event.detail + " " + event.competition + " " + provider).toLowerCase(java.util.Locale.ROOT).contains(search)) continue;
+                    String key = event.group.isEmpty() ? event.source + "/" + event.id : event.group;
+                    List<SportsCatalog.Event> group = cards.get(key);
+                    if (group == null) {
+                        group = new ArrayList<>();
+                        cards.put(key,group);
+                    }
+                    group.add(event);
+                }
+            }
+            notice.setText(cards.size() + " 场赛事 · " + connected + " 个来源在线"
+                    + (pending > 0 ? " · " + pending + " 个加载中" : "")
+                    + (unavailable > 0 ? " · " + unavailable + " 个暂不可用" : ""));
+            int contentWidth = getResources().getConfiguration().screenWidthDp
+                    - (mobile ? 24 : CONTENT_LEFT + CONTENT_RIGHT);
+            int columns = contentWidth >= 840 ? 4 : contentWidth >= 610 ? 3
+                    : mobile && contentWidth < 450 ? 1 : 2;
+            LinearLayout line = null;
+            int i = 0;
+            for (List<SportsCatalog.Event> group : cards.values()) {
+                if (i >= visibleCards) break;
+                if (i % columns == 0) {
+                    line = row();
+                    list.addView(line);
+                }
+                addCard(line,group);
+                i++;
+            }
+            if (line != null) for (int j = i % columns; j > 0 && j < columns; j++) {
+                LinearLayout.LayoutParams spacer = new LinearLayout.LayoutParams(0,1,1);
+                spacer.setMargins(dp(4),0,dp(4),0);
+                line.addView(new View(this),spacer);
+            }
+            if (cards.size() > i) {
+                Button more = button("加载更多赛事",() -> {
+                    visibleCards += PAGE_CARDS;
+                    int previous = cardScroll.getScrollY();
+                    populate();
+                    cardScroll.post(() -> cardScroll.scrollTo(0,previous));
+                });
+                more.setTag("more");
+                list.addView(more,chipSpace(dp(40)));
+            }
+            if (cards.isEmpty()) list.addView(text(pending > 0 ? "正在读取赛事…" :
+                    unavailable > 0 && connected == 0 ? "来源暂不可用，可以刷新重试。"
+                            : !Competition.ALL.equals(competition) ? "当前没有符合筛选条件的 " + competition + " 直播。"
+                            : query.isEmpty() ? "当前没有符合条件的直播。" : "没有找到匹配的赛事。",17,MUTED));
+        }
+        if (focusTag != null) {
+            View restored = list.findViewWithTag(focusTag);
+            if (restored != null) restored.requestFocus();
+        } else if (scrollOffset > 0) {
+            cardScroll.post(() -> cardScroll.scrollTo(0,scrollOffset));
+        }
+    }
+
+    private void addCard(LinearLayout line, List<SportsCatalog.Event> group) {
+        MatchCard card = new MatchCard(this,group,posters);
+        card.setOnClickListener(ignored -> chooseRoom(group));
+        String favoriteUrl = group.get(0).favoriteUrl;
+        if (!favoriteUrl.isEmpty()) card.setOnLongClickListener(ignored -> {
+            save(favoriteUrl,"");
+            return true;
+        });
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0,dp(122),1);
+        position.setMargins(dp(4),dp(4),dp(4),dp(4));
+        line.addView(card,position);
+    }
+
+    private void chooseRoom(List<SportsCatalog.Event> group) {
+        if (group.size() == 1) {
+            SportsCatalog.Event item = group.get(0);
+            openPlayback(item.title,item.playback);
+            return;
+        }
+        String[] labels = new String[group.size()];
+        for (int i = 0; i < group.size(); i++) {
+            SportsCatalog.Event room = group.get(i);
+            labels[i] = room.source + (room.detail.isEmpty() ? "" : " · " + room.detail);
+        }
+        new AlertDialog.Builder(this).setTitle(group.get(0).title).setItems(labels,(dialog,index) -> {
+            SportsCatalog.Event room = group.get(index);
+            openPlayback(room.title,room.playback);
+        }).show();
+    }
+
+    private String favoriteTitle(String url) {
+        String custom = customNames.get(url);
+        return custom == null ? defaultFavoriteTitle(url) : custom;
+    }
+
+    private String defaultFavoriteTitle(String url) {
+        String label = automaticNames.get(url);
+        if (label != null) return label;
+        return LiveSource.isRoom(url)
+                ? "直播房间 " + android.net.Uri.parse(url).getLastPathSegment() : "直播直链";
+    }
+
+    private void readFavoriteNames(String key, Map<String,String> names) {
+        try {
+            JSONObject values = new JSONObject(getPreferences(MODE_PRIVATE).getString(key,"{}"));
+            for (String url : saved) {
+                String name = values.optString(url).trim();
+                if (!name.isEmpty()) names.put(url,name);
+            }
+        } catch (org.json.JSONException ex) {
+            android.util.Log.w("YingqiTV","Could not read favorite names",ex);
+        }
+    }
+
+    private void lookupFavoriteName(String url) {
+        if (!LiveSource.isRoom(url) || !requestedNames.add(url)) return;
+        favoriteWork.execute(() -> {
+            try {
+                String label = LiveSource.favoriteLabel(url);
+                if (label.isEmpty()) return;
+                handler.post(() -> {
+                    if (isDestroyed() || !saved.contains(url) || label.equals(automaticNames.get(url))) return;
+                    automaticNames.put(url,label);
+                    writeSaved();
+                    if (!watching && showSaved && !customNames.containsKey(url)) populate();
+                });
+            } catch (Exception ex) {
+                android.util.Log.d("YingqiTV","Favorite nickname unavailable",ex);
+            }
+        });
+    }
+
+    private void addFavorite(String url) {
+        String title = favoriteTitle(url);
+        String host = android.net.Uri.parse(url).getHost();
+        LinearLayout card = row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setTag(url);
+        card.setContentDescription(title + " · " + host);
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setBackground(controlBackground());
+        card.setPadding(dp(12),dp(9),dp(15),dp(9));
+        card.setOnClickListener(view -> openRoom(url,title));
+        card.setOnLongClickListener(view -> {
+            favoriteActions(url);
+            return true;
+        });
+
+        TextView kind = text(LiveSource.isRoom(url) ? "房间" : "直链",11,ACCENT);
+        kind.setGravity(Gravity.CENTER);
+        kind.setBackground(surface(this,0xff43314f,0,12,0));
+        kind.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(kind,new LinearLayout.LayoutParams(dp(46),dp(38)));
+
+        LinearLayout labels = column();
+        labels.setPadding(dp(11),0,dp(8),0);
+        TextView name = text(title,16,TEXT);
+        name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        labels.addView(name);
+        TextView origin = text(host,11,MUTED);
+        origin.setSingleLine(true);
+        origin.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        labels.addView(origin);
+        card.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+
+        TextView arrow = text("›",24,ACCENT);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(arrow);
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1,dp(66));
+        position.bottomMargin = dp(7);
+        list.addView(card,position);
+    }
+
+    private void manageFavorites() {
+        List<String> links = new ArrayList<>(saved);
+        if (links.isEmpty()) return;
+        String[] titles = new String[links.size()];
+        for (int i = 0; i < links.size(); i++) {
+            String url = links.get(i);
+            titles[i] = favoriteTitle(url) + " · " + android.net.Uri.parse(url).getHost();
+        }
+        new AlertDialog.Builder(this).setTitle("管理收藏")
+                .setItems(titles,(dialog,index) -> favoriteActions(links.get(index)))
+                .setNegativeButton("关闭",null).show();
+    }
+
+    private void favoriteActions(String url) {
+        new AlertDialog.Builder(this).setTitle(favoriteTitle(url))
+                .setItems(new String[]{"打开直播", "修改名称", "移除收藏"},(dialog,index) -> {
+                    if (index == 0) openRoom(url,favoriteTitle(url));
+                    else if (index == 1) renameFavorite(url);
+                    else confirmRemoveFavorite(url);
+                }).show();
+    }
+
+    private void renameFavorite(String url) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        input.setText(favoriteTitle(url));
+        input.setSelectAllOnFocus(true);
+        LinearLayout field = column();
+        field.setPadding(dp(23),0,dp(23),0);
+        field.addView(input);
+        new AlertDialog.Builder(this).setTitle("修改收藏名称")
+                .setView(field)
+                .setNegativeButton("取消",null)
+                .setNeutralButton("恢复自动名称",(dialog,which) -> renameFavorite(url,""))
+                .setPositiveButton("保存",(dialog,which) -> renameFavorite(url,input.getText().toString().trim()))
+                .show();
+    }
+
+    private void renameFavorite(String url, String name) {
+        if (name.isEmpty()) customNames.remove(url);
+        else customNames.put(url,name);
+        writeSaved();
+        lookupFavoriteName(url);
+        populate();
+    }
+
+    private void confirmRemoveFavorite(String url) {
+        new AlertDialog.Builder(this).setTitle("移除收藏")
+                .setMessage(favoriteTitle(url) + " · " + android.net.Uri.parse(url).getHost())
+                .setNegativeButton("取消",null)
+                .setPositiveButton("移除",(dialog,which) -> {
+                    if (saved.remove(url)) {
+                        requestedNames.remove(url);
+                        automaticNames.remove(url);
+                        customNames.remove(url);
+                        writeSaved();
+                    }
+                    populate();
+                    if (!manageFavoritesButton.isShown()) savedNavigation.requestFocus();
+                }).show();
+    }
+
+    private void selectCompetition() {
+        Map<String,Integer> counts = new LinkedHashMap<>();
+        for (List<SportsCatalog.Event> events : directory.values()) {
+            for (SportsCatalog.Event event : events) {
+                if ((!"全部".equals(sport) && !sport.equals(event.sport))
+                        || (!SportsCatalog.ALL.equals(source) && !source.equals(event.source))
+                        || event.competition.isEmpty()) continue;
+                Integer count = counts.get(event.competition);
+                counts.put(event.competition,count == null ? 1 : count + 1);
+            }
+        }
+        List<String> live = new ArrayList<>(counts.keySet());
+        Collections.sort(live,(left,right) -> {
+            int count = Integer.compare(counts.get(right),counts.get(left));
+            return count == 0 ? left.compareTo(right) : count;
+        });
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        unique.add(Competition.ALL);
+        unique.addAll(Competition.featured(sport));
+        unique.addAll(live);
+        unique.add(competition);
+        List<String> options = new ArrayList<>(unique);
+        String[] labels = new String[options.size()];
+        for (int i = 0; i < labels.length; i++) {
+            String option = options.get(i);
+            labels[i] = option + (counts.containsKey(option) ? " · 有直播" : "");
+        }
+        new AlertDialog.Builder(this).setTitle("筛选赛事")
+                .setSingleChoiceItems(labels,options.indexOf(competition),(dialog,index) -> {
+                    competition = options.get(index);
+                    dialog.dismiss();
+                    resetListing();
+                }).show();
+    }
+
+    private void selectSource() {
+        List<String> choices = new ArrayList<>();
+        List<String> display = new ArrayList<>();
+        choices.add(SportsCatalog.ALL);
+        display.add(SportsCatalog.ALL);
+        for (String provider : SportsCatalog.SOURCES) {
+            if (!supportsSport(provider)) continue;
+            choices.add(provider);
+            display.add(provider + (loading.contains(provider) ? " · 加载中"
+                    : feedErrors.containsKey(provider) ? " · 暂不可用" : directory.containsKey(provider) ? " · 已连接" : ""));
+        }
+        new AlertDialog.Builder(this).setTitle("信号源")
+                .setSingleChoiceItems(display.toArray(new String[0]),choices.indexOf(source),(dialog,index) -> {
+                    source = choices.get(index);
+                    dialog.dismiss();
+                    resetListing();
+                }).show();
+    }
+
+    private void refresh() {
+        for (String provider : SportsCatalog.SOURCES) if (loading.add(provider)) {
+            catalogWork.execute(() -> {
+                List<SportsCatalog.Event> result = null;
+                String error = null;
+                try {
+                    result = SportsCatalog.load(provider);
+                } catch (Exception | LinkageError ex) {
+                    error = ex.getClass().getSimpleName();
+                    android.util.Log.w("YingqiTV", "Feed " + provider + " unavailable: " + error);
+                }
+                List<SportsCatalog.Event> events = result;
+                String problem = error;
+                handler.post(() -> {
+                    if (isDestroyed()) return;
+                    loading.remove(provider);
+                    if (events != null) {
+                        directory.put(provider,events);
+                        feedErrors.remove(provider);
+                        android.util.Log.i("YingqiTV", "Feed " + provider + ": " + events.size() + " events");
+                    } else feedErrors.put(provider,problem);
+                    if (!watching && !showSaved && supportsSport(provider)) {
+                        handler.removeCallbacks(renderCatalog);
+                        handler.postDelayed(renderCatalog,120);
+                    }
+                });
+            });
+        }
+        if (!watching) populate();
+    }
+
+    private void openRoom(String url, String title) {
+        openPlayback(title,() -> LiveSource.streams(url));
+    }
+
+    private void openPlayback(String title, SportsCatalog.Playback playback) {
+        watching = true;
+        int request = ++roomRequest;
+        releasePlayer();
+        streams = new ArrayList<>();
+        line = 0;
+        playbackStage = new FrameLayout(this);
+        playbackStage.setBackgroundColor(Color.BLACK);
+        playbackStage.setFocusable(true);
+        playbackStage.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout dock = mobile ? column() : row();
+        LinearLayout controls = mobile ? row() : dock;
+        playbackDock = dock;
+        lastPlaybackFocus = null;
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setPadding(dp(8),dp(4),dp(4),dp(4));
+        dock.setBackground(surface(this,PANEL,BORDER,14,1));
+        LinearLayout details = column();
+        TextView roomTitle = compactLabel(this,title,15,TEXT,true);
+        details.addView(roomTitle,new LinearLayout.LayoutParams(-1,-2));
+        notice = text("",12,ACCENT);
+        notice.setMaxLines(2);
+        notice.setVisibility(View.GONE);
+        details.addView(notice);
+        LinearLayout.LayoutParams detailSpace = mobile ? new LinearLayout.LayoutParams(-1,-2)
+                : new LinearLayout.LayoutParams(0,-2,1);
+        detailSpace.setMargins(dp(6),0,dp(12),mobile ? dp(7) : 0);
+        dock.addView(details,detailSpace);
+        if (mobile) dock.addView(horizontalScroller(controls),new LinearLayout.LayoutParams(-1,-2));
+        playbackBack = button("返回", this::showHome);
+        controls.addView(playbackBack,chipSpace(dp(39)));
+        controls.addView(button("重新检查", () -> openPlayback(title, playback)),chipSpace(dp(39)));
+        controls.addView(button("换线路", () -> {
+            if (streams.size() > 1) startLine((line + 1) % streams.size());
+            else if (!roomLoading.isShown()) showPlaybackStatus("暂无其他线路。");
+        }),chipSpace(dp(39)));
+        playbackButton = button("暂停", () -> {
+            if (player == null) return;
+            if (player.getPlayWhenReady()) player.pause();
+            else player.play();
+        });
+        playbackButton.setVisibility(View.GONE);
+        controls.addView(playbackButton,chipSpace(dp(39)));
+        danmakuButton = button("弹幕", this::showDanmakuSettings);
+        danmakuButton.setVisibility(View.GONE);
+        controls.addView(danmakuButton,chipSpace(dp(39)));
+        FrameLayout stage = playbackStage;
+        playerView = new PlayerView(this);
+        playerView.setUseController(false);
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
+        playerView.setKeepScreenOn(true);
+        if (mobile) playerView.setOnClickListener(ignored -> showPlaybackMenu());
+        stage.addView(playerView,new FrameLayout.LayoutParams(-1,-1));
+        danmakuView = new DanmakuView(this);
+        applyDanmakuAppearance();
+        FrameLayout videoFrame = playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame);
+        (videoFrame == null ? stage : videoFrame).addView(danmakuView,new FrameLayout.LayoutParams(-1,-1));
+        roomLoading = new RoomLoadingView(this);
+        stage.addView(roomLoading,new FrameLayout.LayoutParams(dp(135),-2,Gravity.CENTER));
+        FrameLayout.LayoutParams dockSpace = new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+        dockSpace.setMargins(dp(18),0,dp(18),dp(12));
+        stage.addView(dock,dockSpace);
+        setContentView(stage);
+        showRoomLoading(true);
+        playbackBack.requestFocus();
+        io.execute(() -> {
+            try {
+                List<LiveSource.Stream> result = playback.load();
+                if (result.isEmpty()) throw new java.io.IOException("当前房间没有公开可播放的直播。");
+                handler.post(() -> {
+                    if (isDestroyed() || request != roomRequest) return;
+                    streams = result;
+                    startLine(0);
+                });
+            } catch (Exception | LinkageError ex) {
+                String message = ex.getMessage();
+                boolean offline = message != null && (message.startsWith("主播") || message.startsWith("当前房间") || message.startsWith("开播了"));
+                if (!offline) android.util.Log.w("YingqiTV", "Could not load the room", ex);
+                handler.post(() -> {
+                    if (!isDestroyed() && request == roomRequest) {
+                        showRoomLoading(false);
+                        showPlaybackStatus(offline ? message : "连接失败，请重新检查。");
+                    }
+                });
+            }
+        });
+    }
+
+    private void startLine(int index) {
+        releasePlayer();
+        line = index;
+        LiveSource.Stream stream = streams.get(index);
+        notice.setVisibility(View.GONE);
+        playbackButton.setVisibility(View.GONE);
+        showRoomLoading(true);
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                .setUserAgent(LiveSource.DESKTOP_AGENT)
+                .setConnectTimeoutMs(8000)
+                .setReadTimeoutMs(8000);
+        if (stream.referer != null) {
+            http.setDefaultRequestProperties(Collections.singletonMap("Referer", stream.referer));
+        }
+        ExoPlayer session = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+        player = session;
+        playerView.setPlayer(session);
+        connectDanmaku(stream, session);
+        session.addListener(new Player.Listener() {
+            @Override public void onPlaybackStateChanged(int state) {
+                if (player != session) return;
+                if (state == Player.STATE_BUFFERING) showRoomLoading(true);
+                else if (state == Player.STATE_READY) {
+                    showRoomLoading(false);
+                    playbackButton.setVisibility(View.VISIBLE);
+                    showPlaybackStatus("线路 " + (index + 1) + " / " + streams.size() + " · " + stream.label);
+                    schedulePlaybackMenuHide();
+                } else if (state == Player.STATE_ENDED) {
+                    showRoomLoading(false);
+                    showPlaybackStatus("当前线路已结束。");
+                    showPlaybackMenu();
+                }
+            }
+            @Override public void onPlayWhenReadyChanged(boolean playWhenReady,int reason) {
+                if (player == session) playbackButton.setText(playWhenReady ? "暂停" : "继续");
+            }
+            @Override public void onPlayerError(PlaybackException error) {
+                if (player != session) return;
+                if (index + 1 < streams.size()) handler.post(() -> {
+                    if (watching && player == session) startLine(index + 1);
+                });
+                else {
+                    showRoomLoading(false);
+                    playbackButton.setVisibility(View.GONE);
+                    showPlaybackStatus("所有线路连接失败，可以重新检查直播状态。");
+                    showPlaybackMenu();
+                }
+            }
+        });
+        player.setMediaItem(new MediaItem.Builder().setUri(stream.url).setMimeType(stream.mimeType).build());
+        player.prepare();
+        player.play();
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (watching && event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
+                && playbackDock != null && playbackDock.getVisibility() != View.VISIBLE) {
+            showPlaybackMenu();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        schedulePlaybackMenuHide();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) schedulePlaybackMenuHide();
+        else handler.removeCallbacks(hidePlaybackMenu);
+    }
+
+    private void showPlaybackMenu() {
+        if (playbackDock.getVisibility() != View.VISIBLE) {
+            playbackDock.setVisibility(View.VISIBLE);
+            if (lastPlaybackFocus == null || !lastPlaybackFocus.isShown() || !lastPlaybackFocus.requestFocus()) {
+                playbackBack.requestFocus();
+            }
+        }
+        schedulePlaybackMenuHide();
+    }
+
+    private boolean canHidePlaybackMenu() {
+        return watching && playbackDock != null && playbackDock.getVisibility() == View.VISIBLE
+                && player != null && player.getPlaybackState() == Player.STATE_READY
+                && player.getPlayerError() == null && hasWindowFocus();
+    }
+
+    private void schedulePlaybackMenuHide() {
+        handler.removeCallbacks(hidePlaybackMenu);
+        if (canHidePlaybackMenu()) handler.postDelayed(hidePlaybackMenu,PLAYBACK_MENU_TIMEOUT_MS);
+    }
+
+    private void hidePlaybackMenu() {
+        if (!canHidePlaybackMenu()) return;
+        lastPlaybackFocus = playbackDock.findFocus();
+        playbackDock.setVisibility(View.GONE);
+        playbackStage.requestFocus();
+    }
+
+    private void connectDanmaku(LiveSource.Stream stream, ExoPlayer session) {
+        danmakuButton.setVisibility(View.GONE);
+        String prefix = "https://www.kqt600.com/live/room/";
+        if (stream.referer == null || !stream.referer.startsWith(prefix)
+                || !androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) return;
+        String room = stream.referer.substring(prefix.length());
+        if (!room.matches("[0-9]{1,12}")) return;
+        roomDanmaku = new RoomDanmaku(session,danmakuView,handler,chatWork,() -> KqtDanmaku.recent(room));
+        if (danmakuEnabled) roomDanmaku.enable();
+        danmakuButton.setVisibility(View.VISIBLE);
+    }
+
+    private int readOption(SharedPreferences preferences, String key, int count) {
+        int option = preferences.getInt(key,0);
+        return option >= 0 && option < count ? option : 0;
+    }
+
+    private void applyDanmakuAppearance() {
+        danmakuView.setAppearance(DANMAKU_COLORS[danmakuColor],DANMAKU_AREAS[danmakuArea]);
+    }
+
+    private void showDanmakuSettings() {
+        if (roomDanmaku == null) return;
+        SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        LinearLayout settings = column();
+        settings.setPadding(dp(24),dp(4),dp(24),dp(5));
+        Switch show = new Switch(this);
+        show.setText("显示弹幕");
+        show.setTextSize(16);
+        show.setChecked(danmakuEnabled);
+        show.setFocusable(true);
+        show.setOnCheckedChangeListener((button, checked) -> {
+            danmakuEnabled = checked;
+            preferences.edit().putBoolean("danmakuEnabled",checked).apply();
+            if (roomDanmaku != null) {
+                if (checked) roomDanmaku.enable();
+                else roomDanmaku.disable();
+            }
+        });
+        settings.addView(show,new LinearLayout.LayoutParams(-1,dp(44)));
+        addDanmakuOptions(settings,"弹幕颜色",DANMAKU_COLOR_NAMES,danmakuColor,index -> {
+            danmakuColor = index;
+            preferences.edit().putInt("danmakuColor",index).apply();
+            applyDanmakuAppearance();
+        });
+        addDanmakuOptions(settings,"显示范围",DANMAKU_AREA_NAMES,danmakuArea,index -> {
+            danmakuArea = index;
+            preferences.edit().putInt("danmakuArea",index).apply();
+            applyDanmakuAppearance();
+        });
+        new AlertDialog.Builder(this).setTitle("弹幕设置").setView(settings)
+                .setPositiveButton("完成",null).show();
+        show.requestFocus();
+    }
+
+    private void addDanmakuOptions(LinearLayout settings, String title, String[] labels, int selected,
+                                   java.util.function.IntConsumer onSelect) {
+        TextView heading = text(title,15,TEXT);
+        heading.setPadding(0,dp(8),0,0);
+        settings.addView(heading);
+        RadioGroup choices = new RadioGroup(this);
+        choices.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < labels.length; i++) {
+            RadioButton choice = new RadioButton(this);
+            choice.setId(View.generateViewId());
+            choice.setText(labels[i]);
+            choice.setTextSize(14);
+            choice.setFocusable(true);
+            choice.setButtonTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{ACCENT,MUTED}));
+            choices.addView(choice,new RadioGroup.LayoutParams(0,dp(43),1));
+            if (i == selected) choices.check(choice.getId());
+        }
+        choices.setOnCheckedChangeListener((group, id) -> {
+            int index = group.indexOfChild(group.findViewById(id));
+            if (index >= 0) onSelect.accept(index);
+        });
+        settings.addView(choices,new LinearLayout.LayoutParams(-1,-2));
+    }
+
+    private void showRoomLoading(boolean loadingRoom) {
+        roomLoading.setLoading(loadingRoom);
+    }
+
+    private void showPlaybackStatus(String message) {
+        notice.setText(message);
+        notice.setVisibility(View.VISIBLE);
+    }
+
+    private HorizontalScrollView horizontalScroller(View child) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(child);
+        return scroll;
+    }
+
+    private void showMobileLink() {
+        LinearLayout form = column();
+        form.setPadding(dp(22),0,dp(22),0);
+        EditText link = new EditText(this);
+        link.setSingleLine(true);
+        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        link.setHint("HTTPS 直播链接");
+        form.addView(link);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("收藏名称（可选）");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        form.addView(name);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.add_live_link)
+                .setView(form).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String url = link.getText().toString().trim();
+            if (!LiveSource.valid(url)) {
+                link.setError("请输入受支持的 HTTPS 直播间或视频直链");
+                return;
+            }
+            dialog.dismiss();
+            save(url,name.getText().toString().trim());
+            showSaved = true;
+            resetListing();
+        }));
+        dialog.show();
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (mobile && !watching) showHome();
+    }
+
+    private void showPairing() {
+        stopPairing();
+        try {
+            String ip = localIp();
+            phone = new PhoneLink(ip, getString(R.string.app_name), (url,name) -> handler.post(() -> {
+                if (!isDestroyed()) save(url,name);
+            }));
+            phone.start(5000, true);
+            String address = phone.address(ip);
+            android.util.Log.i("YingqiTV", "Pairing started at " + ip + ":" + phone.getListeningPort());
+            Bitmap qr = qr(address);
+            LinearLayout contents = column();
+            contents.setGravity(Gravity.CENTER_HORIZONTAL);
+            contents.setPadding(dp(18), dp(8), dp(18), dp(8));
+            ImageView image = new ImageView(this);
+            image.setContentDescription("用手机扫码打开链接填写页");
+            image.setImageBitmap(qr);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            contents.addView(image, new LinearLayout.LayoutParams(dp(165), dp(165)));
+            TextView description = text("手机和电视连同一个 Wi‑Fi，用相机扫码。\n有效期 5 分钟。", 15, Color.WHITE);
+            description.setGravity(Gravity.CENTER);
+            contents.addView(description);
+            TextView manual = text(address, 11, MUTED);
+            manual.setGravity(Gravity.CENTER);
+            contents.addView(manual);
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("用手机添加直播链接")
+                    .setView(contents).setPositiveButton("关闭", null).create();
+            dialog.setOnDismissListener(ignored -> stopPairing());
+            dialog.show();
+            handler.postDelayed(() -> {
+                if (dialog.isShowing()) dialog.dismiss();
+            }, 300_000);
+        } catch (Exception ex) {
+            stopPairing();
+            notice.setText("没找到电视的局域网地址。请连接 Wi‑Fi 或网线后重试。");
+        }
+    }
+
+    private void save(String url, String name) {
+        boolean added = saved.add(url);
+        boolean renamed = !name.isEmpty() && !name.equals(customNames.put(url,name));
+        if (added || renamed) writeSaved();
+        lookupFavoriteName(url);
+        if (!watching) {
+            View focused = getCurrentFocus();
+            populate();
+            if (focused != null && focused.isAttachedToWindow()) focused.requestFocus();
+            notice.setText(added ? "已添加直播链接。" : renamed ? "已更新收藏名称。" : "此链接已收藏。");
+        }
+    }
+
+    private void writeSaved() {
+        getPreferences(MODE_PRIVATE).edit()
+                .putString("links",new JSONArray(saved).toString())
+                .putString("favoriteCustomNames",new JSONObject(customNames).toString())
+                .putString("favoriteAutomaticNames",new JSONObject(automaticNames).toString())
+                .apply();
+    }
+
+    private String localIp() throws Exception {
+        List<NetworkInterface> networks = Collections.list(NetworkInterface.getNetworkInterfaces());
+        for (boolean preferred : new boolean[]{true, false}) {
+            for (NetworkInterface network : networks) {
+                String name = network.getName();
+                if (preferred != (name.startsWith("wlan") || name.startsWith("eth"))) continue;
+                if (!network.isUp() || network.isLoopback()) continue;
+                for (java.net.InetAddress address : Collections.list(network.getInetAddresses())) {
+                    if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address.getHostAddress();
+                }
+            }
+        }
+        throw new IllegalStateException("No LAN address");
+    }
+
+    private Bitmap qr(String value) throws Exception {
+        int size = 312;
+        com.google.zxing.common.BitMatrix matrix = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size);
+        int[] pixels = new int[size * size];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) pixels[y * size + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
+        }
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888);
+    }
+
+    @Override public void onBackPressed() {
+        if (watching) showHome();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        stopPairing();
+        if (player != null) player.pause();
+    }
+
+    @Override protected void onDestroy() {
+        stopPairing();
+        releasePlayer();
+        handler.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        catalogWork.shutdownNow();
+        favoriteWork.shutdownNow();
+        chatWork.shutdownNow();
+        posters.close();
+        super.onDestroy();
+    }
+
+    private void releasePlayer() {
+        handler.removeCallbacks(hidePlaybackMenu);
+        if (roomLoading != null) showRoomLoading(false);
+        if (roomDanmaku != null) {
+            roomDanmaku.disable();
+            roomDanmaku = null;
+        }
+        if (player != null) {
+            if (playerView != null) playerView.setPlayer(null);
+            player.release();
+            player = null;
+        }
+    }
+
+    private void stopPairing() {
+        if (phone != null) {
+            phone.stop();
+            phone = null;
+        }
+    }
+
+    private Button button(String label, Runnable click) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setMinHeight(dp(42));
+        button.setMinimumHeight(dp(42));
+        button.setPadding(dp(12), dp(7), dp(12), dp(7));
+        button.setTextColor(Color.WHITE);
+        button.setBackground(controlBackground());
+        button.setOnClickListener(view -> click.run());
+        return button;
+    }
+
+    private StateListDrawable controlBackground() {
+        return selectable(this,12);
+    }
+
+    private TextView text(String label, int size, int color) {
+        return TvDesign.text(this,label,size,color);
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = row();
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout row() { return new LinearLayout(this); }
+    private int dp(int value) { return TvDesign.dp(this,value); }
+}

@@ -1,0 +1,3 @@
+<resources>
+    <bool name="mobile_app">true</bool>
+</resources>

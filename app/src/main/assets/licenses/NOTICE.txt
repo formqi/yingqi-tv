@@ -1,0 +1,15 @@
+Android distribution components
+
+AndroidX (including Media3), ZXing, and supporting Apache-licensed components
+are covered by Apache-2.0.txt. Project sources:
+https://github.com/androidx/media
+https://github.com/zxing/zxing
+
+jsoup 1.17.2 and NanoHTTPD 2.3.1 retain their upstream licenses in jsoup.txt
+and nanohttpd.txt, respectively. Project sources:
+https://github.com/jhy/jsoup/tree/jsoup-1.17.2
+https://github.com/NanoHttpd/nanohttpd/tree/nanohttpd-project-2.3.1
+
+Android core library desugaring (desugar_jdk_libs 2.0.4):
+https://github.com/google/desugar_jdk_libs/tree/jdk11_2.0.4
+See desugar-jdk-libs.txt for the GNU GPL and the Classpath Exception.
