@@ -792,10 +792,16 @@ public final class MainActivity extends Activity {
         if (stream.referer != null) {
             http.setDefaultRequestProperties(Collections.singletonMap("Referer", stream.referer));
         }
+        HlsSegmentClock segments = null;
+        if (LiveSource.isDirectoryRoom(stream.referer)
+                && androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) {
+            segments = new HlsSegmentClock();
+            http.setTransferListener(segments);
+        }
         ExoPlayer session = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
         player = session;
         playerView.setPlayer(session);
-        connectDanmaku(stream, session);
+        connectDanmaku(stream, session, segments);
         session.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) {
                 if (player != session) return;
@@ -881,13 +887,19 @@ public final class MainActivity extends Activity {
         playbackStage.requestFocus();
     }
 
-    private void connectDanmaku(LiveSource.Stream stream, ExoPlayer session) {
-        String prefix = "https://www.kqt600.com/live/room/";
-        if (stream.referer == null || !stream.referer.startsWith(prefix)
-                || !androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) return;
-        String room = stream.referer.substring(prefix.length());
-        if (!room.matches("[0-9]{1,12}")) return;
-        roomDanmaku = new RoomDanmaku(session,danmakuView,handler,chatWork,() -> KqtDanmaku.recent(room));
+    private void connectDanmaku(LiveSource.Stream stream, ExoPlayer session, HlsSegmentClock segments) {
+        if (!androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) return;
+        RoomDanmaku.Source source;
+        if (segments != null) {
+            source = new HaixingDanmaku(playbackStage, handler, chatWork, stream.referer);
+        } else {
+            String prefix = "https://www.kqt600.com/live/room/";
+            if (stream.referer == null || !stream.referer.startsWith(prefix)) return;
+            String room = stream.referer.substring(prefix.length());
+            if (!room.matches("[0-9]{1,12}")) return;
+            source = RoomDanmaku.polling(handler,chatWork,() -> KqtDanmaku.recent(room));
+        }
+        roomDanmaku = new RoomDanmaku(session,danmakuView,handler,source,segments);
         if (danmakuEnabled) roomDanmaku.enable();
     }
 

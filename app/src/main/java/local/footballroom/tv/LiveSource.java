@@ -86,6 +86,14 @@ final class LiveSource {
         return uri.getPath() != null && uri.getPath().matches("/live/[0-9]+/?");
     }
 
+    static boolean isDirectoryRoom(String value) {
+        if (value == null) return false;
+        for (String domain : DOMAINS) {
+            if (value.startsWith(domain + "/") && isRoom(value)) return true;
+        }
+        return false;
+    }
+
     private static String mime(String value) {
         String path = Uri.parse(value).getPath();
         if (path == null) return null;
