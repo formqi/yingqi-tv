@@ -4,7 +4,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.util.Log;
-import android.view.View;
 import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
@@ -85,7 +84,6 @@ final class HaixingDanmaku implements RoomDanmaku.Source {
             view.getSettings().setUserAgentString(LiveSource.DESKTOP_AGENT);
             view.setFocusable(false);
             view.setAlpha(0);
-            view.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
             view.setImportantForAccessibility(WebView.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             view.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView ignored, String target) {
@@ -124,15 +122,14 @@ final class HaixingDanmaku implements RoomDanmaku.Source {
                     return true;
                 }
             });
-            stage.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
+            stage.addView(view, 0, new FrameLayout.LayoutParams(1, 1));
             load = network.submit(() -> {
                 String address = room.toString();
                 try {
                     String html = SportsCatalog.request(address, address, null, Collections.emptyMap());
-                    if (legacy) {
-                        html = html.replaceFirst("(?i)(<head\\b[^>]*>)", "$1<script>if(typeof globalThis==='undefined')window.globalThis=window;</script>");
-                    }
-                    String document = html;
+                    String policies = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'none'; media-src 'none'; object-src 'none'\">";
+                    String polyfill = legacy ? "<script>if(typeof globalThis==='undefined')window.globalThis=window;</script>" : "";
+                    String document = html.replaceFirst("(?i)(<head\\b[^>]*>)", "$1" + policies + polyfill);
                     main.post(() -> {
                         if (web != view) return;
                         view.loadDataWithBaseURL(address, document, "text/html", "UTF-8", address);
@@ -259,8 +256,8 @@ final class HaixingDanmaku implements RoomDanmaku.Source {
                 reported = true;
                 Log.i("YingqiTV", "Haixing chat: received " + messages.size() + " recent messages");
             }
-            receiver.accept(messages);
-            main.postDelayed(poll, 1100);
+            if (!messages.isEmpty()) receiver.accept(messages);
+            main.postDelayed(poll, 1300);
         });
     }
 

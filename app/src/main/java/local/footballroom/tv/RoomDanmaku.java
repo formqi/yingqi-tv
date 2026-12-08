@@ -109,9 +109,9 @@ final class RoomDanmaku {
                 if (!absoluteTime && !playlist.hasEndTag) {
                     clock.observe(playlist.getEndTimeUs() / 1000, now);
                 }
-                if (player.getPlaybackState() != Player.STATE_READY) {
+                if (player.getPlaybackState() != Player.STATE_READY || !player.isPlaying()) {
                     view.updateTime(DanmakuTimeline.UNKNOWN);
-                } else if (player.isPlaying()) {
+                } else {
                     long position = player.getCurrentPosition();
                     long offset = absoluteTime || segments == null ? DanmakuTimeline.UNKNOWN : segments.offset(playlist, now);
                     long time = offset == DanmakuTimeline.UNKNOWN
@@ -123,8 +123,10 @@ final class RoomDanmaku {
                     }
                     view.updateTime(time);
                 }
+            } else {
+                view.updateTime(DanmakuTimeline.UNKNOWN);
             }
-            main.postDelayed(this, 50);
+            main.postDelayed(this, 100);
         }
     };
 }
