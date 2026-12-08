@@ -49,15 +49,36 @@ jobs:
         run: |
           version="${RELEASE_TAG#release-}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
-          git fetch --depth=1 origin tag "$RELEASE_TAG"
-          git show "refs/tags/$RELEASE_TAG:downloads/SHA256SUMS" | cmp - downloads/SHA256SUMS
           (cd downloads && sha256sum -c SHA256SUMS)
+          windows="yingqi-windows-x64-$version.exe"
+          mobile="yingqi-android-mobile-$version.apk"
+          tv="yingqi-android-tv-$version.apk"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || exit 0
+            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets')
+            published_digest() {
+              jq -r --arg name "$1" '.[] | select(.name == $name) | .digest' <<< "$assets"
+            }
+            local_digest() {
+              printf 'sha256:%s\n' "$(sha256sum "downloads/$1" | cut -d ' ' -f 1)"
+            }
+            if [[ "$(local_digest "$windows")" != "$(published_digest "$windows")" ]]; then
+              echo 'The published Windows installer does not match the checksum manifest.' >&2
+              exit 1
+            fi
+            for asset in "$mobile" "$tv" SHA256SUMS; do
+              if [[ "$(local_digest "$asset")" != "$(published_digest "$asset")" ]]; then
+                gh release upload "$RELEASE_TAG" --clobber "downloads/$asset"
+              fi
+            done
+            gh release edit "$RELEASE_TAG" --notes-file docs/release-notes.md
             exit 0
           fi
+          git fetch --depth=1 origin tag "$RELEASE_TAG"
+          git show "refs/tags/$RELEASE_TAG:downloads/SHA256SUMS" | cmp - downloads/SHA256SUMS
           gh release create "$RELEASE_TAG" --verify-tag --title "映栖台 $version" --latest \
             --notes-file docs/release-notes.md \
-            "downloads/yingqi-windows-x64-$version.exe" \
-            "downloads/yingqi-android-mobile-$version.apk" \
-            "downloads/yingqi-android-tv-$version.apk" \
+            "downloads/$windows" \
+            "downloads/$mobile" \
+            "downloads/$tv" \
             downloads/SHA256SUMS
