@@ -54,8 +54,8 @@ final class LineQuality {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < streams.size(); i++) order.add(i);
         order.sort(Comparator.<Integer>comparingInt(i -> height(streams.get(i), known)).reversed()
-                .thenComparing(i -> known.get(streams.get(i)) == null)
-                .thenComparing(i -> !MimeTypes.APPLICATION_M3U8.equals(streams.get(i).mimeType)));
+                .thenComparing(i -> !MimeTypes.APPLICATION_M3U8.equals(streams.get(i).mimeType))
+                .thenComparing(i -> known.get(streams.get(i)) == null));
         return order;
     }
 

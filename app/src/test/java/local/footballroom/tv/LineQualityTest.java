@@ -20,6 +20,8 @@ public class LineQualityTest {
         LiveSource.Stream flv = stream("ori_flv","video/x-flv");
         LiveSource.Stream hls = stream("ori_m3u8","application/x-mpegURL");
         assertEquals(Arrays.asList(1,0),LineQuality.preferred(Arrays.asList(flv,hls),Collections.emptyMap()));
+        assertEquals(Arrays.asList(1,0),LineQuality.preferred(Arrays.asList(flv,hls),
+                Collections.singletonMap(flv,new LineQuality(1920,1080,false))));
     }
 
     private static LiveSource.Stream stream(String label,String protocol) {
