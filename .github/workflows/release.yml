@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release.yml'
+      - '.github/scripts/test-windows-window.ps1'
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the Windows app window
-        shell: pwsh
+        shell: powershell
         run: |
           $version = $env:RELEASE_TAG -replace '^release-', ''
           ./.github/scripts/test-windows-window.ps1 "downloads/yingqi-windows-x64-$version.exe"
