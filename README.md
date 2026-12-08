@@ -16,9 +16,9 @@
 | --- | --- | --- |
 | 安卓电视、电视盒子 | [电视版 APK](downloads/yingqi-android-tv-1.0.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
 | 安卓手机 | [手机版 APK](downloads/yingqi-android-mobile-1.0.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
-| Windows x64 | [Windows EXE](downloads/yingqi-windows-x64-1.0.exe) | 双击 EXE，打开映栖台窗口 |
+| Windows x64 | [Windows EXE](downloads/yingqi-windows-x64-1.0.exe) | 双击 EXE，打开映栖台的独立窗口 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。Windows 版使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 在应用窗口内播放。[文件校验值](downloads/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](downloads/SHA256SUMS)
 
 ## 可以看什么
 
@@ -50,6 +50,8 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H wi
 第三方组件各自适用原有许可。[安卓组件许可](app/src/main/assets/licenses) · [hls.js 许可](desktop/web/hls.LICENSE) · [Windows 组件许可](desktop/third-party)
 
 ## 反馈
+
+Windows 启动时如果提示缺少 WebView2，请安装 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 后重新打开。
 
 遇到安装或播放问题，可以在 [Issues](https://github.com/formqi/yingqi-tv/issues) 留下设备型号、应用版本、来源和问题发生的时间。
 
