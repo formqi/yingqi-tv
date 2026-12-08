@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - 'release-*'
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref_type == 'tag' && github.ref_name || 'release-1.0' }}
+
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'release-1.0' }}
 
 permissions:
   contents: read
@@ -19,7 +29,7 @@ jobs:
       - name: Verify the Windows app window
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME -replace '^release-', ''
+          $version = $env:RELEASE_TAG -replace '^release-', ''
           ./.github/scripts/test-windows-window.ps1 "downloads/yingqi-windows-x64-$version.exe"
   publish:
     needs: windows
@@ -36,10 +46,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#release-}"
+          version="${RELEASE_TAG#release-}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          git fetch --depth=1 origin tag "$RELEASE_TAG"
+          git show "refs/tags/$RELEASE_TAG:downloads/SHA256SUMS" | cmp - downloads/SHA256SUMS
           (cd downloads && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "映栖台 $version" --latest \
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "映栖台 $version" --latest \
             --notes-file docs/release-notes.md \
             "downloads/yingqi-windows-x64-$version.exe" \
             "downloads/yingqi-android-mobile-$version.apk" \
