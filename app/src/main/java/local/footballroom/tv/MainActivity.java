@@ -14,6 +14,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -22,6 +23,7 @@ import android.widget.*;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -38,6 +40,9 @@ import java.util.Map;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -61,6 +66,7 @@ public final class MainActivity extends Activity {
     private final Map<String,String> automaticNames = new LinkedHashMap<>();
     private final LinkedHashSet<String> requestedNames = new LinkedHashSet<>();
     private final ExecutorService chatWork = Executors.newSingleThreadExecutor();
+    private final ExecutorService qualityWork = Executors.newFixedThreadPool(4);
     private final ExecutorService favoriteWork = Executors.newSingleThreadExecutor();
     private final ExecutorService catalogWork = Executors.newFixedThreadPool(5);
     private final Map<String, List<SportsCatalog.Event>> directory = new LinkedHashMap<>();
@@ -79,6 +85,12 @@ public final class MainActivity extends Activity {
     private TextView summary;
     private boolean showSaved;
     private List<LiveSource.Stream> streams = new ArrayList<>();
+    private final Map<LiveSource.Stream, LineQuality> lineQuality = new LinkedHashMap<>();
+    private final Map<LiveSource.Stream, LineQuality> decodedQuality = new LinkedHashMap<>();
+    private final LinkedHashSet<Integer> attemptedLines = new LinkedHashSet<>();
+    private AlertDialog lineDialog;
+    private ArrayAdapter<String> lineAdapter;
+    private Future<?> lineDetails;
     private LinearLayout page, list;
     private TextView notice;
     private PhoneLink phone;
@@ -129,6 +141,7 @@ public final class MainActivity extends Activity {
     private void showHome() {
         watching = false;
         roomRequest++;
+        closeLineChooser();
         releasePlayer();
         getWindow().getDecorView().setSystemUiVisibility(5894);
         page = column();
@@ -695,8 +708,12 @@ public final class MainActivity extends Activity {
     private void openPlayback(String title, SportsCatalog.Playback playback) {
         watching = true;
         int request = ++roomRequest;
+        closeLineChooser();
         releasePlayer();
         streams = new ArrayList<>();
+        lineQuality.clear();
+        decodedQuality.clear();
+        attemptedLines.clear();
         line = 0;
         playbackStage = new FrameLayout(this);
         playbackStage.setBackgroundColor(Color.BLACK);
@@ -724,10 +741,7 @@ public final class MainActivity extends Activity {
         playbackBack = button("返回", this::showHome);
         controls.addView(playbackBack,chipSpace(dp(39)));
         controls.addView(button("重新检查", () -> openPlayback(title, playback)),chipSpace(dp(39)));
-        controls.addView(button("换线路", () -> {
-            if (streams.size() > 1) startLine((line + 1) % streams.size());
-            else if (!roomLoading.isShown()) showPlaybackStatus("暂无其他线路。");
-        }),chipSpace(dp(39)));
+        controls.addView(button("换线路", this::showLineChooser),chipSpace(dp(39)));
         playbackButton = button("暂停", () -> {
             if (player == null) return;
             if (player.getPlayWhenReady()) player.pause();
@@ -759,10 +773,12 @@ public final class MainActivity extends Activity {
             try {
                 List<LiveSource.Stream> result = playback.load();
                 if (result.isEmpty()) throw new java.io.IOException("当前房间没有公开可播放的直播。");
+                Map<LiveSource.Stream, LineQuality> measured = probeInitialQualities(result);
                 handler.post(() -> {
                     if (isDestroyed() || request != roomRequest) return;
                     streams = result;
-                    startLine(0);
+                    lineQuality.putAll(measured);
+                    startLine(LineQuality.preferred(streams, lineQuality).get(0), true);
                 });
             } catch (Exception | LinkageError ex) {
                 String message = ex.getMessage();
@@ -778,9 +794,118 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void startLine(int index) {
+    private Map<LiveSource.Stream, LineQuality> probeInitialQualities(List<LiveSource.Stream> candidates) throws Exception {
+        Map<LiveSource.Stream, LineQuality> found = new LinkedHashMap<>();
+        if (candidates.size() < 2) return found;
+        ExecutorCompletionService<Map.Entry<LiveSource.Stream, LineQuality>> probes =
+                new ExecutorCompletionService<>(qualityWork);
+        List<Future<Map.Entry<LiveSource.Stream, LineQuality>>> pending = new ArrayList<>();
+        for (int index : LineQuality.preferred(candidates, found)) {
+            LiveSource.Stream stream = candidates.get(index);
+            if (!LineQuality.canProbe(stream)) continue;
+            pending.add(probes.submit(() -> new java.util.AbstractMap.SimpleImmutableEntry<>(stream, readLineQuality(stream))));
+            if (pending.size() == 5) break;
+        }
+        try {
+            long stop = SystemClock.elapsedRealtime() + 2400;
+            for (int i = 0; i < pending.size(); i++) {
+                Future<Map.Entry<LiveSource.Stream, LineQuality>> next = probes.poll(
+                        Math.max(0, stop - SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS);
+                if (next == null) break;
+                Map.Entry<LiveSource.Stream, LineQuality> result = next.get();
+                if (result.getValue() != null) found.put(result.getKey(), result.getValue());
+            }
+        } finally {
+            for (Future<?> probe : pending) probe.cancel(true);
+        }
+        return found;
+    }
+
+    private LineQuality readLineQuality(LiveSource.Stream stream) {
+        try {
+            return LineQuality.probe(stream);
+        } catch (Exception | LinkageError failure) {
+            return null;
+        }
+    }
+
+    private void showLineChooser() {
+        if (streams.isEmpty()) {
+            if (!roomLoading.isShown()) showPlaybackStatus("暂无可选线路。");
+            return;
+        }
+        if (lineDialog != null) return;
+        ArrayAdapter<String> entries = new ArrayAdapter<>(this, android.R.layout.select_dialog_singlechoice);
+        entries.setNotifyOnChange(false);
+        lineAdapter = entries;
+        refreshLineRows();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("选择线路和画质")
+                .setSingleChoiceItems(entries, line, (whichDialog, index) -> {
+                    whichDialog.dismiss();
+                    if (index != line || player == null || player.getPlayerError() != null
+                            || player.getPlaybackState() == Player.STATE_ENDED) startLine(index, false);
+                }).setNegativeButton("关闭", null).create();
+        lineDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (lineDialog == dialog) {
+                lineDialog = null;
+                lineAdapter = null;
+                if (lineDetails != null) lineDetails.cancel(true);
+                lineDetails = null;
+                schedulePlaybackMenuHide();
+            }
+        });
+        dialog.show();
+        List<LiveSource.Stream> unmeasured = new ArrayList<>();
+        for (LiveSource.Stream stream : streams) {
+            if (!lineQuality.containsKey(stream) && !decodedQuality.containsKey(stream)
+                    && LineQuality.canProbe(stream)) unmeasured.add(stream);
+        }
+        if (unmeasured.isEmpty()) return;
+        lineDetails = qualityWork.submit(() -> {
+            for (LiveSource.Stream stream : unmeasured) {
+                if (Thread.currentThread().isInterrupted()) return;
+                LineQuality result = readLineQuality(stream);
+                if (result != null) handler.post(() -> {
+                    if (lineDialog != dialog) return;
+                    lineQuality.put(stream, result);
+                    refreshLineRows();
+                });
+            }
+        });
+    }
+
+    private void closeLineChooser() {
+        if (lineDialog != null) lineDialog.dismiss();
+    }
+
+    private void refreshLineRows() {
+        if (lineAdapter == null) return;
+        lineAdapter.setNotifyOnChange(false);
+        lineAdapter.clear();
+        for (int i = 0; i < streams.size(); i++) {
+            LiveSource.Stream stream = streams.get(i);
+            LineQuality selected = decodedQuality.get(stream);
+            LineQuality offered = lineQuality.get(stream);
+            String quality = offered == null ? "分辨率待识别" : offered.display();
+            if (selected != null) quality = selected.display() + (offered != null && offered.adaptive
+                    ? " · " + offered.display() : "");
+            String sourceLabel = LineQuality.tier(stream.label);
+            lineAdapter.add((i + 1) + ". " + sourceLabel + " · " + LineQuality.protocol(stream)
+                    + " · " + quality + (supportsDanmaku(stream) ? " · 弹幕" : ""));
+        }
+        lineAdapter.notifyDataSetChanged();
+    }
+
+    private static boolean supportsDanmaku(LiveSource.Stream stream) {
+        return androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)
+                && (LiveSource.isDirectoryRoom(stream.referer) || KqtDanmaku.supports(stream.referer));
+    }
+
+    private void startLine(int index, boolean autoFallback) {
         releasePlayer();
         line = index;
+        attemptedLines.add(index);
         LiveSource.Stream stream = streams.get(index);
         notice.setVisibility(View.GONE);
         playbackButton.setVisibility(View.GONE);
@@ -809,7 +934,7 @@ public final class MainActivity extends Activity {
                 else if (state == Player.STATE_READY) {
                     showRoomLoading(false);
                     playbackButton.setVisibility(View.VISIBLE);
-                    showPlaybackStatus("线路 " + (index + 1) + " / " + streams.size() + " · " + stream.label);
+                    showLineStatus(index, stream);
                     schedulePlaybackMenuHide();
                 } else if (state == Player.STATE_ENDED) {
                     showRoomLoading(false);
@@ -820,22 +945,38 @@ public final class MainActivity extends Activity {
             @Override public void onPlayWhenReadyChanged(boolean playWhenReady,int reason) {
                 if (player == session) playbackButton.setText(playWhenReady ? "暂停" : "继续");
             }
+            @Override public void onVideoSizeChanged(VideoSize size) {
+                if (player != session || size.width <= 0 || size.height <= 0) return;
+                decodedQuality.put(stream, new LineQuality(size.width, size.height, false));
+                refreshLineRows();
+                if (session.getPlaybackState() == Player.STATE_READY) showLineStatus(index, stream);
+            }
             @Override public void onPlayerError(PlaybackException error) {
                 if (player != session) return;
-                if (index + 1 < streams.size()) handler.post(() -> {
-                    if (watching && player == session) startLine(index + 1);
-                });
-                else {
-                    showRoomLoading(false);
-                    playbackButton.setVisibility(View.GONE);
-                    showPlaybackStatus("所有线路连接失败，可以重新检查直播状态。");
-                    showPlaybackMenu();
+                if (autoFallback) {
+                    for (int candidate : LineQuality.preferred(streams,lineQuality)) {
+                        if (attemptedLines.contains(candidate)) continue;
+                        handler.post(() -> {
+                            if (watching && player == session) startLine(candidate, true);
+                        });
+                        return;
+                    }
                 }
+                showRoomLoading(false);
+                playbackButton.setVisibility(View.GONE);
+                showPlaybackStatus(autoFallback ? "所有线路连接失败，可以重新检查直播状态。" : "当前线路连接失败，可以从列表选择其他线路。");
+                showPlaybackMenu();
             }
         });
         player.setMediaItem(new MediaItem.Builder().setUri(stream.url).setMimeType(stream.mimeType).build());
         player.prepare();
         player.play();
+    }
+
+    private void showLineStatus(int index, LiveSource.Stream stream) {
+        LineQuality quality = decodedQuality.get(stream);
+        showPlaybackStatus("线路 " + (index + 1) + " / " + streams.size() + " · " + LineQuality.tier(stream.label)
+                + (quality == null ? "" : " · " + quality.display()));
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -893,11 +1034,8 @@ public final class MainActivity extends Activity {
         if (segments != null) {
             source = new HaixingDanmaku(playbackStage, handler, chatWork, stream.referer);
         } else {
-            String prefix = "https://www.kqt600.com/live/room/";
-            if (stream.referer == null || !stream.referer.startsWith(prefix)) return;
-            String room = stream.referer.substring(prefix.length());
-            if (!room.matches("[0-9]{1,12}")) return;
-            source = RoomDanmaku.polling(handler,chatWork,() -> KqtDanmaku.recent(room));
+            if (!KqtDanmaku.supports(stream.referer)) return;
+            source = RoomDanmaku.polling(handler,chatWork,() -> KqtDanmaku.recent(stream.referer));
         }
         roomDanmaku = new RoomDanmaku(session,danmakuView,handler,source,segments);
         if (danmakuEnabled) roomDanmaku.enable();
@@ -1122,12 +1260,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         stopPairing();
+        closeLineChooser();
         releasePlayer();
         handler.removeCallbacksAndMessages(null);
         io.shutdownNow();
         catalogWork.shutdownNow();
         favoriteWork.shutdownNow();
         chatWork.shutdownNow();
+        qualityWork.shutdownNow();
         posters.close();
         super.onDestroy();
     }

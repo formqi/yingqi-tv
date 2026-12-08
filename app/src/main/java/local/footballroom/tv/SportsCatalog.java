@@ -322,8 +322,7 @@ final class SportsCatalog {
                 JSONObject detail = child(get(api + "/api/room/detail?roomId=" + Uri.encode(id) + query, site),"data");
                 List<LiveSource.Stream> streams = new ArrayList<>();
                 if (detail.optInt("state") == 1 && safeRoom(detail)) {
-                    stream(streams, str(detail,"nickName"), str(detail,"pullUrl"),
-                            KQT.equals(source) ? site + "/live/room/" + id : site);
+                    stream(streams, str(detail,"nickName"), str(detail,"pullUrl"), site + "/live/room/" + id);
                 }
                 return streams;
             }), absolute(site, str(row,"cover")), "", "");

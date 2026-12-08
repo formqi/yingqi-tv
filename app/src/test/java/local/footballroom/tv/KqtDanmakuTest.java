@@ -1,11 +1,18 @@
 package local.footballroom.tv;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
 public class KqtDanmakuTest {
+    @Test public void supportsOnlyKnownLookBallAndSomiRoomAddresses() {
+        assertTrue(KqtDanmaku.supports("https://www.kqt600.com/live/room/917"));
+        assertTrue(KqtDanmaku.supports("https://www.smzb138.com/live/room/917"));
+        assertFalse(KqtDanmaku.supports("https://www.smzb138.com.example/live/room/917"));
+    }
     @Test public void acceptsOnlyRecentViewerComments() throws Exception {
         long now = 1796737200000L;
         JSONArray list = new JSONArray()

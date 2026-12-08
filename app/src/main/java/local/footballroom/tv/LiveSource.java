@@ -190,7 +190,7 @@ final class LiveSource {
         }
         JSONObject addresses = room.optJSONObject("playAddr");
         if (addresses != null) {
-            for (String quality : new String[]{"sd", "ori", "ld", "hd"}) {
+            for (String quality : new String[]{"sd", "ori", "ud", "ld", "hd"}) {
                 for (String format : new String[]{"hls", "m3u8", "flv"}) {
                     String key = quality + "_" + format;
                     String address = addresses.optString(key);

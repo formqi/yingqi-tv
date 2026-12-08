@@ -3,12 +3,14 @@ package local.footballroom.tv;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
 final class KqtDanmaku {
     private static final String SITE = "https://www.kqt600.com";
-    private static final String CHAT_PAGE = "https://aapi20.xbncs.com/api/chat/page";
+    private static final Pattern ROOM = Pattern.compile("(https://www\\.(?:kqt600|smzb138)\\.com)/live/room/([0-9]{1,12})");
 
     static final class Message {
         final String id, text;
@@ -21,12 +23,19 @@ final class KqtDanmaku {
         }
     }
 
-    static List<Message> recent(String room) throws Exception {
-        if (!room.matches("[0-9]{1,12}")) return Collections.emptyList();
-        JSONObject query = new JSONObject().put("roomId", Long.parseLong(room)).put("id", 0);
+    static boolean supports(String address) {
+        return address != null && ROOM.matcher(address).matches();
+    }
+
+    static List<Message> recent(String address) throws Exception {
+        Matcher room = ROOM.matcher(address);
+        if (!room.matches()) return Collections.emptyList();
+        String site = room.group(1);
+        String api = SITE.equals(site) ? "https://aapi20.xbncs.com" : "https://aapinew2.smzb666.com";
+        JSONObject query = new JSONObject().put("roomId", Long.parseLong(room.group(2))).put("id", 0);
         JSONObject response = SportsCatalog.object(new JSONTokener(SportsCatalog.request(
-                CHAT_PAGE, SITE + "/live/room/" + room, query.toString(),
-                Collections.singletonMap("Origin", SITE))).nextValue());
+                api + "/api/chat/page", address, query.toString(),
+                Collections.singletonMap("Origin", site))).nextValue());
         return messages(SportsCatalog.child(response,"data"), System.currentTimeMillis());
     }
 
