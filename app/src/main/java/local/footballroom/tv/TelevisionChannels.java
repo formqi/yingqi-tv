@@ -5,51 +5,111 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class TelevisionChannels {
+    static final String CCTV_ORIGIN = "http://ottrrs.hl.chinamobile.com/";
+    private static final String PUBLIC_PLAYLIST = "https://iptv-org.github.io/iptv/countries/cn.m3u";
     private static final int MAX_CHARS = 256 * 1024;
     private static final int MAX_CHANNELS = 150;
+    private static final Pattern CCTV_NAME = Pattern.compile("^cctv[ -]?(\\d{1,2})(?!\\d)\\s*(\\+?)");
 
     static final class Channel {
         final String name, address;
+        final String catalogId;
 
         Channel(String name, String address) {
+            this(name, address, "");
+        }
+
+        Channel(String name, String address, String catalogId) {
             this.name = name;
             this.address = address;
+            this.catalogId = catalogId;
         }
     }
 
-    static List<Channel> official() {
-        String[] names = {"综合","财经","综艺","中文国际","体育","电影","国防军事","电视剧","纪录",
-                "科教","戏曲","社会与法","新闻","少儿","音乐","奥林匹克","农业农村"};
-        List<Channel> channels = new ArrayList<>();
-        for (int i = 1; i <= names.length; i++) {
-            String path = i == 9 ? "cctvjilu" : i == 14 ? "cctvchild" : "cctv" + i;
-            channels.add(new Channel("CCTV-" + i + " " + names[i-1], "https://tv.cctv.com/live/" + path + "/"));
-            if (i == 5) channels.add(new Channel("CCTV-5+ 体育赛事", "https://tv.cctv.com/live/cctv5plus/"));
+    static final class Station {
+        final String key, name;
+        final LinkedHashSet<String> addresses = new LinkedHashSet<>();
+
+        Station(String key, String name) {
+            this.key = key;
+            this.name = name;
         }
-        return channels;
     }
 
-    static List<Channel> localBroadcasters() {
-        List<Channel> channels = new ArrayList<>();
-        channels.add(new Channel("东方卫视及上海频道", "https://m.kankanews.com/live"));
-        return channels;
+    static List<Station> groupStations(List<Channel> channels) {
+        LinkedHashMap<String, Station> stations = new LinkedHashMap<>();
+        LinkedHashSet<String> addresses = new LinkedHashSet<>();
+        for (Channel channel : channels) {
+            if (!addresses.add(channel.address)) continue;
+            String name = Normalizer.normalize(channel.name, Normalizer.Form.NFKC)
+                    .trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+            Matcher cctv = CCTV_NAME.matcher(name);
+            String key = cctv.find() ? "cctv-" + Integer.parseInt(cctv.group(1)) + cctv.group(2)
+                    : name.replaceFirst(" \\((?:\\d{3,4}p|[48]k)\\)$", "");
+            if ("cctv-4".equals(key)) {
+                if (name.contains("欧洲") || name.contains("europe")) key += "-europe";
+                if (name.contains("美洲") || name.contains("america")) key += "-america";
+            }
+            Station station = stations.get(key);
+            if (station == null) {
+                station = new Station(key, channel.name);
+                stations.put(key, station);
+            }
+            station.addresses.add(channel.address);
+        }
+        return new ArrayList<>(stations.values());
+    }
+
+    static List<Channel> cctv() {
+        String[][] channels = {
+                {"CCTV-1 综合","3221226016"},
+                {"CCTV-2 财经","3221226540"},
+                {"CCTV-3 综艺","3221226021"},
+                {"CCTV-4 中文国际","3221226428"},
+                {"CCTV-5 体育","3221226019"},
+                {"CCTV-5+ 体育赛事","3221225603"},
+                {"CCTV-6 电影","3221226010"},
+                {"CCTV-8 电视剧","3221226008"},
+                {"CCTV-9 纪录","3221225734"},
+                {"CCTV-10 科教","3221225730"},
+                {"CCTV-12 社会与法","3221225731"},
+                {"CCTV-13 新闻","3221226537"},
+                {"CCTV-14 少儿","3221225732"},
+                {"CCTV-15 音乐","3221225601"}
+        };
+        List<Channel> result = new ArrayList<>();
+        for (String[] channel : channels) {
+            result.add(new Channel(channel[0], CCTV_ORIGIN + "PLTV/88888888/224/"
+                    + channel[1] + "/index.m3u8"));
+        }
+        return result;
     }
 
     static String read(InputStream input) throws IOException {
+        return read(input, MAX_CHARS);
+    }
+
+    static String read(InputStream input, int maxChars) throws IOException {
         if (input == null) throw new IOException();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
             StringBuilder content = new StringBuilder();
             char[] buffer = new char[4096];
             int length;
             while ((length = reader.read(buffer)) != -1) {
-                if (content.length() + length > MAX_CHARS) throw new IOException("频道列表太大。");
+                if (content.length() + length > maxChars) throw new IOException("频道列表太大。");
                 content.append(buffer, 0, length);
             }
             return content.toString();
@@ -57,26 +117,96 @@ final class TelevisionChannels {
     }
 
     static List<Channel> parse(String text) {
+        return parse(text, false);
+    }
+
+    static List<Channel> parsePublic(String text) {
+        return parse(text, true);
+    }
+
+    static String fetchPublicPlaylist() throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(PUBLIC_PLAYLIST).openConnection();
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        connection.setInstanceFollowRedirects(false);
+        try {
+            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) throw new IOException("频道列表不可用");
+            return read(connection.getInputStream());
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static boolean isBroadcasterStream(String address) {
+        URI uri = URI.create(address);
+        if (uri.getPort() != -1 && uri.getPort() != 443) return false;
+        if (!uri.getPath().toLowerCase(Locale.ROOT).endsWith(".m3u8")) return false;
+        // Skip expiring signed URLs in the public list.
+        if (uri.getRawQuery() != null) return false;
+        switch (uri.getHost().toLowerCase(Locale.ROOT)) {
+            case "event.pull.hebtv.com":
+            case "stream.hrbtv.net":
+            case "liveplus.lzr.com.cn":
+            case "liveplay.ycrmt.cn":
+            case "stream2.jlntv.cn":
+            case "live.vtibet.cn":
+            case "srs.iybtv.cn":
+            case "ali-m-l.cztv.com":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static String publicName(String name) {
+        switch (name) {
+            case "Harbin Movie Channel": return "哈尔滨影视";
+            case "Hebei TV (2160p)": return "河北卫视";
+            case "Lanzhou Comprehensive News Channel": return "兰州新闻综合";
+            case "Lanzhou Culture & Tourism Channel": return "兰州文旅";
+            case "Yichang Sanxia General Channel": return "宜昌三峡综合";
+            case "Yichang Sanxia Travel & Life Channel": return "宜昌三峡旅游生活";
+            case "Baicheng TV [Geo-blocked]": return "白城电视台";
+            case "Xizang TV Tibetan": return "西藏藏语卫视";
+            case "Yanbian Cinese Comprehensive Channel [Not 24/7]": return "延边汉语综合";
+            case "Zhejiang International Channel": return "浙江国际";
+            default: return name;
+        }
+    }
+
+    private static List<Channel> parse(String text, boolean publicPlaylist) {
         LinkedHashMap<String, Channel> channels = new LinkedHashMap<>();
         String name = "";
+        String catalogId = "";
         for (String raw : text.split("\\r\\n|\\n|\\r")) {
             String line = raw.replace("\uFEFF", "").trim();
             if (line.startsWith("#EXT-X-")) return new ArrayList<>();
             if (line.startsWith("#EXTINF:")) {
                 name = channelName(line);
+                catalogId = catalogId(line);
             } else if (!line.isEmpty() && !line.startsWith("#")) {
-                if (isMedia(line) && !channels.containsKey(line)) {
+                if (isMedia(line) && (!publicPlaylist || isBroadcasterStream(line)) && !channels.containsKey(line)) {
                     String title = name.isEmpty() ? "频道 " + (channels.size() + 1) : name;
-                    channels.put(line, new Channel(title, line));
+                    channels.put(line, new Channel(publicPlaylist ? publicName(title) : title, line, catalogId));
                     if (channels.size() >= MAX_CHANNELS) break;
                 }
                 name = "";
+                catalogId = "";
             }
         }
         return new ArrayList<>(channels.values());
     }
 
-    private static String channelName(String line) {
+    static String catalogId(String line) {
+        String attribute = "tvg-id=\"";
+        int start = line.indexOf(attribute);
+        if (start < 0) return "";
+        start += attribute.length();
+        int end = line.indexOf('"', start);
+        return end < 0 ? "" : line.substring(start, end);
+    }
+
+    static String channelName(String line) {
         boolean quoted = false;
         for (int i = "#EXTINF:".length(); i < line.length(); i++) {
             if (line.charAt(i) == '"') quoted = !quoted;
@@ -90,9 +220,14 @@ final class TelevisionChannels {
             URI uri = URI.create(address);
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return false;
             String path = uri.getPath().toLowerCase(Locale.ROOT);
-            return path.endsWith(".m3u8") || path.endsWith(".flv") || path.endsWith(".mp4");
+            return path.endsWith(".m3u8") || path.endsWith(".flv") || path.endsWith(".mp4")
+                    || isSatellitePlaylist(address);
         } catch (IllegalArgumentException error) {
             return false;
         }
+    }
+
+    static boolean isSatellitePlaylist(String address) {
+        return address != null && address.matches("https://live\\.yormb\\.cn/\\?id=[a-z0-9]{2,12}");
     }
 }

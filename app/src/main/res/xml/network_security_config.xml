@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false"/>
+    <domain-config cleartextTrafficPermitted="true">
+        <!-- China Mobile serves the playlist and redirects to its media cache. -->
+        <domain includeSubdomains="false">ottrrs.hl.chinamobile.com</domain>
+        <domain includeSubdomains="false">39.135.133.158</domain>
+        <domain includeSubdomains="false">39.135.133.159</domain>
+        <domain includeSubdomains="false">39.135.133.162</domain>
+        <domain includeSubdomains="false">39.135.133.167</domain>
+        <domain includeSubdomains="false">39.135.133.169</domain>
+        <domain includeSubdomains="false">39.135.133.171</domain>
+        <domain includeSubdomains="false">39.135.133.177</domain>
+    </domain-config>
+</network-security-config>

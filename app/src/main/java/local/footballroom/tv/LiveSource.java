@@ -95,6 +95,7 @@ final class LiveSource {
     }
 
     private static String mime(String value) {
+        if (TelevisionChannels.isSatellitePlaylist(value)) return MimeTypes.APPLICATION_M3U8;
         String path = Uri.parse(value).getPath();
         if (path == null) return null;
         path = path.toLowerCase(java.util.Locale.ROOT);

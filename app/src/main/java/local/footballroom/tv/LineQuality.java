@@ -59,6 +59,10 @@ final class LineQuality {
         return order;
     }
 
+    static void sortByNetworkSpeed(List<LiveSource.Stream> streams, Map<LiveSource.Stream, Long> speeds) {
+        streams.sort(Comparator.comparingLong((LiveSource.Stream stream) -> speeds.getOrDefault(stream, 0L)).reversed());
+    }
+
     private static int height(LiveSource.Stream stream, Map<LiveSource.Stream, LineQuality> known) {
         LineQuality quality = known.get(stream);
         if (quality != null) return quality.height;
@@ -122,8 +126,61 @@ final class LineQuality {
         return extract(UriUtil.resolve(first.baseUri, segment.url), stream.referer, new TsExtractor(TsExtractor.MODE_HLS));
     }
 
+    static long probeNetworkSpeed(LiveSource.Stream stream) throws IOException {
+        final int limit = 128 * 1024;
+        final long started = System.nanoTime();
+        boolean carrier = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN);
+        String media = stream.url;
+        long offset = 0;
+        int length = limit;
+        if (MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) {
+            HlsPlaylist playlist = playlist(media, stream.referer, carrier);
+            if (playlist instanceof HlsMultivariantPlaylist) {
+                List<HlsMultivariantPlaylist.Variant> variants = ((HlsMultivariantPlaylist) playlist).variants;
+                if (variants.isEmpty()) return 0;
+                playlist = playlist(variants.get(0).url.toString(), stream.referer, carrier);
+            }
+            if (!(playlist instanceof HlsMediaPlaylist)) return 0;
+            List<HlsMediaPlaylist.Segment> segments = ((HlsMediaPlaylist) playlist).segments;
+            if (segments.isEmpty()) return 0;
+            // The penultimate segment is less likely to still be publishing at a CDN edge.
+            HlsMediaPlaylist.Segment segment = segments.get(Math.max(0, segments.size() - 2));
+            if (segment.hasGapTag) return 0;
+            media = UriUtil.resolve(playlist.baseUri, segment.url);
+            if (segment.byteRangeLength != C.LENGTH_UNSET) {
+                length = (int) Math.min(limit, segment.byteRangeLength);
+                offset = segment.byteRangeOffset;
+            }
+        }
+        if (Thread.currentThread().isInterrupted() || length < 32 * 1024) return 0;
+        HttpURLConnection connection = open(media, stream.referer, carrier);
+        connection.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + length - 1));
+        try (InputStream input = connection.getInputStream()) {
+            String type = connection.getContentType();
+            if (type != null) {
+                type = type.toLowerCase(Locale.ROOT);
+                if (type.startsWith("text/html") || type.contains("json")) return 0;
+            }
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            while (total < length && !Thread.currentThread().isInterrupted()) {
+                int read = input.read(buffer, 0, Math.min(buffer.length, length - total));
+                if (read == -1) break;
+                total += read;
+            }
+            if (total < 32 * 1024 || Thread.currentThread().isInterrupted()) return 0;
+            return total * 1_000_000_000L / Math.max(1L, System.nanoTime() - started);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private static HlsPlaylist playlist(String address, String referer) throws IOException {
-        HttpURLConnection connection = open(address, referer);
+        return playlist(address, referer, false);
+    }
+
+    private static HlsPlaylist playlist(String address, String referer, boolean carrier) throws IOException {
+        HttpURLConnection connection = open(address, referer, carrier);
         try (InputStream in = connection.getInputStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
             byte[] bytes = new byte[4096];
             int count;
@@ -167,8 +224,15 @@ final class LineQuality {
     }
 
     private static HttpURLConnection open(String address, String referer) throws IOException {
+        return open(address, referer, false);
+    }
+
+    private static HttpURLConnection open(String address, String referer, boolean carrier) throws IOException {
         URL target = new URL(address);
-        if (!"https".equals(target.getProtocol()) || target.getUserInfo() != null) throw new IOException();
+        boolean carrierHttp = carrier && "http".equals(target.getProtocol())
+                && (address.startsWith(TelevisionChannels.CCTV_ORIGIN)
+                || target.getHost().matches("39\\.135\\.133\\.\\d{1,3}"));
+        if ((!carrierHttp && !"https".equals(target.getProtocol())) || target.getUserInfo() != null) throw new IOException();
         HttpURLConnection connection = (HttpURLConnection) target.openConnection();
         connection.setConnectTimeout(2000);
         connection.setReadTimeout(2000);

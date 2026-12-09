@@ -3,7 +3,9 @@ package local.footballroom.tv;
 import static org.junit.Assert.assertEquals;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.Test;
 
 public class LineQualityTest {
@@ -22,6 +24,19 @@ public class LineQualityTest {
         assertEquals(Arrays.asList(1,0),LineQuality.preferred(Arrays.asList(flv,hls),Collections.emptyMap()));
         assertEquals(Arrays.asList(1,0),LineQuality.preferred(Arrays.asList(flv,hls),
                 Collections.singletonMap(flv,new LineQuality(1920,1080,false))));
+    }
+
+    @Test public void prefersFastMeasuredLineAndRetainsUnmeasuredBackups() {
+        LiveSource.Stream slow = stream("1080p","application/x-mpegURL");
+        LiveSource.Stream unknown = stream("720p","application/x-mpegURL");
+        LiveSource.Stream fast = stream("480p","application/x-mpegURL");
+        LiveSource.Stream backup = stream("备用","application/x-mpegURL");
+        List<LiveSource.Stream> options = Arrays.asList(slow, unknown, fast, backup);
+        Map<LiveSource.Stream,Long> speeds = new HashMap<>();
+        speeds.put(slow, 200_000L);
+        speeds.put(fast, 800_000L);
+        LineQuality.sortByNetworkSpeed(options, speeds);
+        assertEquals(Arrays.asList(fast, slow, unknown, backup), options);
     }
 
     private static LiveSource.Stream stream(String label,String protocol) {

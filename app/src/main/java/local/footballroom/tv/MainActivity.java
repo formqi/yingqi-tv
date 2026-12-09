@@ -2,6 +2,7 @@ package local.footballroom.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +13,7 @@ import android.text.InputType;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
@@ -21,6 +23,7 @@ import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.*;
 import androidx.media3.common.MediaItem;
@@ -28,6 +31,8 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.ResolvingDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -58,6 +63,18 @@ public final class MainActivity extends Activity {
     private static final int PAGE_CARDS = 20;
     private static final int IMPORT_CHANNELS = 13;
     private static final long PLAYBACK_MENU_TIMEOUT_MS = 3000;
+    private static final long SLOW_START_MS = 16000;
+    private static final long LONG_STALL_MS = 10000;
+    private static final long REPEATED_STALL_MS = 4000;
+    private static final long STALL_WINDOW_MS = 30000;
+    private static final String[] TV_GROUPS = {"全部","央视","卫视","地方台","国际频道","我的频道"};
+    private static final String TV_VBSKY_PLAYLIST = "vbskycnTelevisionPlaylist";
+    private static final String TV_VBSKY_UPDATED = "vbskycnTelevisionUpdatedAt";
+    private static final long TV_RETRY_INTERVAL_MS = TimeUnit.MINUTES.toMillis(2);
+    private static final String TV_PLAYLIST = "publicTelevisionPlaylist";
+    private static final String TV_PLAYLIST_UPDATED = "publicTelevisionCatalogUpdatedAt";
+    private static final String TV_GANSU_PLAYLIST = "gansuTelevisionPlaylist";
+    private static final String TV_INTERNATIONAL_PLAYLIST = "publicInternationalPlaylist";
     private static final String[] DANMAKU_COLOR_NAMES = {"白色","紫色","青色","黄色"};
     private static final int[] DANMAKU_COLORS = {Color.WHITE,0xffd5bcff,0xff82efcd,0xffffdf72};
     private static final String[] DANMAKU_AREA_NAMES = {"上方 1/3","上半屏","全屏"};
@@ -79,6 +96,7 @@ public final class MainActivity extends Activity {
     private final Map<String, String> feedErrors = new LinkedHashMap<>();
     private final LinkedHashSet<String> loading = new LinkedHashSet<>();
     private final Map<String, Button> tabs = new LinkedHashMap<>();
+    private final Map<String, Button> televisionTabs = new LinkedHashMap<>();
     private String sport = "足球", source = SportsCatalog.ALL, query = "", competition = Competition.ALL;
     private int visibleCards = PAGE_CARDS;
     private Button liveNavigation, savedNavigation, searchButton, sourcesButton, competitionButton, refreshButton, manageFavoritesButton;
@@ -87,14 +105,32 @@ public final class MainActivity extends Activity {
     private static final int CONTENT_LEFT = 22;
     private static final int CONTENT_RIGHT = 22;
     private ScrollView cardScroll;
+    private Object returnFocusTag;
+    private int returnScrollOffset;
     private LinearLayout sportsFilters, sourceFilters;
+    private View televisionFilters;
+    private String televisionFilter = TV_GROUPS[0];
+    private int playbackTelevisionGroup;
+    private int satelliteStart, regionalStart, internationalStart;
     private final Map<String,Button> sourceChips = new LinkedHashMap<>();
     private TextView summary;
     private boolean showSaved;
     private boolean showTelevision, importingChannels;
-    private final List<TelevisionChannels.Channel> officialChannels = TelevisionChannels.official();
-    private final List<TelevisionChannels.Channel> localBroadcasters = TelevisionChannels.localBroadcasters();
+    private boolean refreshingTelevision, refreshingVbsky;
+    private long televisionRefreshInterval, vbskyRetryAt;
+    private JSONObject vbskyConfig;
+    private List<TelevisionChannels.Channel> vbskyChannels;
+    private long televisionRetryAt;
+    private List<TelevisionChannels.Channel> publicChannels;
+    private List<TelevisionChannels.Channel> regionalChannels, gansuUpdates;
+    private List<TelevisionChannels.Channel> internationalSeeds;
+    private List<TelevisionChannels.Channel> internationalUpdates;
+    private final List<TelevisionChannels.Channel> cctvChannels = TelevisionChannels.cctv();
     private final List<TelevisionChannels.Channel> importedChannels = new ArrayList<>();
+    private final List<TelevisionChannels.Station> televisionStations = new ArrayList<>();
+    private int importedStationStart;
+    private int televisionStationIndex = -1;
+    private Dialog televisionStationDialog;
     private List<LiveSource.Stream> streams = new ArrayList<>();
     private final Map<LiveSource.Stream, LineQuality> lineQuality = new LinkedHashMap<>();
     private final Map<LiveSource.Stream, LineQuality> decodedQuality = new LinkedHashMap<>();
@@ -102,6 +138,7 @@ public final class MainActivity extends Activity {
     private AlertDialog lineDialog;
     private ArrayAdapter<String> lineAdapter;
     private Future<?> lineDetails;
+    private Future<?> roomLoad;
     private LinearLayout page, list;
     private TextView notice;
     private PhoneLink phone;
@@ -113,12 +150,14 @@ public final class MainActivity extends Activity {
     private Button playbackBack, playbackButton;
     private View lastPlaybackFocus;
     private final Runnable hidePlaybackMenu = this::hidePlaybackMenu;
+    private Runnable checkPlaybackStall;
     private DanmakuView danmakuView;
     private RoomDanmaku roomDanmaku;
     private boolean danmakuEnabled;
     private int danmakuColor, danmakuArea;
     private int roomRequest, line;
     private boolean watching;
+    private boolean televisionPlayback;
     private boolean mobile;
 
     @Override public void onCreate(Bundle state) {
@@ -143,6 +182,7 @@ public final class MainActivity extends Activity {
         readFavoriteNames("favoriteAutomaticNames",automaticNames);
         SharedPreferences preferences = getPreferences(MODE_PRIVATE);
         loadTelevisionChannels(preferences);
+        loadPublicChannels(preferences);
         danmakuEnabled = preferences.getBoolean("danmakuEnabled",true);
         danmakuColor = readOption(preferences,"danmakuColor",DANMAKU_COLORS.length);
         danmakuArea = readOption(preferences,"danmakuArea",DANMAKU_AREAS.length);
@@ -152,7 +192,14 @@ public final class MainActivity extends Activity {
 
     private void showHome() {
         watching = false;
+        if (televisionStationIndex >= 0 && !includesTelevisionGroup(TV_GROUPS[televisionGroup(televisionStationIndex)])) {
+            televisionFilter = televisionStationIndex >= importedStationStart
+                    ? TV_GROUPS[0] : TV_GROUPS[televisionGroup(televisionStationIndex)];
+        }
+        televisionStationIndex = -1;
+        if (televisionStationDialog != null) televisionStationDialog.dismiss();
         roomRequest++;
+        cancelRoomLoad();
         closeLineChooser();
         releasePlayer();
         getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -184,7 +231,10 @@ public final class MainActivity extends Activity {
         actions.addView(searchButton,chipSpace(dp(42)));
         sourcesButton = button("信号源",this::selectSource);
         actions.addView(sourcesButton,chipSpace(dp(42)));
-        refreshButton = button("刷新",this::refresh);
+        refreshButton = button("刷新",() -> {
+            if (showTelevision) refreshTelevision(true);
+            else refresh();
+        });
         actions.addView(refreshButton,chipSpace(dp(42)));
         manageFavoritesButton = button("管理收藏",this::manageFavorites);
         actions.addView(manageFavoritesButton,chipSpace(dp(42)));
@@ -193,6 +243,19 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams headerSpace = new LinearLayout.LayoutParams(-1,-2);
         headerSpace.setMargins(dp(4),dp(10),0,dp(6));
         page.addView(header,headerSpace);
+
+        LinearLayout televisionFilterRow = row();
+        televisionTabs.clear();
+        for (String name : new String[]{"全部", "央视", "卫视", "地方台", "国际频道"}) {
+            Button tab = button(name, () -> {
+                televisionFilter = name;
+                resetListing();
+            });
+            televisionTabs.put(name, tab);
+            televisionFilterRow.addView(tab, chipSpace(dp(39)));
+        }
+        televisionFilters = mobile ? horizontalScroller(televisionFilterRow) : televisionFilterRow;
+        page.addView(televisionFilters, new LinearLayout.LayoutParams(-1, dp(43)));
 
         sportsFilters = row();
         sportsFilters.setPadding(dp(4),0,0,dp(3));
@@ -231,6 +294,19 @@ public final class MainActivity extends Activity {
         if (showTelevision) televisionNavigation.requestFocus();
         else if (showSaved) savedNavigation.requestFocus();
         else tabs.get(sport).requestFocus();
+        if (returnFocusTag != null || returnScrollOffset > 0) {
+            ScrollView scroll = cardScroll;
+            Object tag = returnFocusTag;
+            int offset = returnScrollOffset;
+            returnFocusTag = null;
+            returnScrollOffset = 0;
+            scroll.post(() -> {
+                if (watching || cardScroll != scroll) return;
+                scroll.scrollTo(0,offset);
+                View restored = tag == null ? null : list.findViewWithTag(tag);
+                if (!mobile && restored != null) restored.requestFocusFromTouch();
+            });
+        }
     }
 
     private LinearLayout homeNavigation() {
@@ -245,7 +321,12 @@ public final class MainActivity extends Activity {
         brand.setPadding(dp(9),0,dp(mobile ? 9 : 26),0);
         navigation.addView(brand);
         liveNavigation = button(getString(R.string.nav_channels),() -> { showTelevision = false; showSaved = false; resetListing(); });
-        televisionNavigation = button("电视直播",() -> { showTelevision = true; showSaved = false; resetListing(); });
+        televisionNavigation = button("电视直播",() -> {
+            showTelevision = true;
+            showSaved = false;
+            resetListing();
+            refreshTelevision(false);
+        });
         savedNavigation = button("收藏",() -> { showTelevision = false; showSaved = true; resetListing(); });
         navigation.addView(liveNavigation,chipSpace(dp(37)));
         navigation.addView(televisionNavigation,chipSpace(dp(37)));
@@ -371,10 +452,15 @@ public final class MainActivity extends Activity {
         int sportsVisibility = showSaved || showTelevision ? View.GONE : View.VISIBLE;
         searchButton.setVisibility(sportsVisibility);
         sourcesButton.setVisibility(sportsVisibility);
-        refreshButton.setVisibility(sportsVisibility);
+        refreshButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        refreshButton.setEnabled(!showTelevision || !(refreshingTelevision || refreshingVbsky));
         manageFavoritesButton.setVisibility(showSaved && !saved.isEmpty() ? View.VISIBLE : View.GONE);
         importChannelsButton.setVisibility(showTelevision ? View.VISIBLE : View.GONE);
         importChannelsButton.setEnabled(!importingChannels);
+        televisionFilters.setVisibility(showTelevision ? View.VISIBLE : View.GONE);
+        for (Map.Entry<String, Button> tab : televisionTabs.entrySet()) {
+            tab.getValue().setSelected(tab.getKey().equals(televisionFilter));
+        }
         competitionButton.setText(Competition.ALL.equals(competition) ? "赛事筛选" : "赛事 · " + competition);
         competitionButton.setSelected(!Competition.ALL.equals(competition));
         sportsFilters.setVisibility(sportsVisibility);
@@ -462,7 +548,7 @@ public final class MainActivity extends Activity {
 
     private void addCard(LinearLayout line, List<SportsCatalog.Event> group) {
         MatchCard card = new MatchCard(this,group,posters);
-        card.setOnClickListener(ignored -> chooseRoom(group));
+        card.setOnClickListener(view -> chooseRoom(group, view.getTag()));
         String favoriteUrl = group.get(0).favoriteUrl;
         if (!favoriteUrl.isEmpty()) card.setOnLongClickListener(ignored -> {
             save(favoriteUrl,"");
@@ -473,9 +559,10 @@ public final class MainActivity extends Activity {
         line.addView(card,position);
     }
 
-    private void chooseRoom(List<SportsCatalog.Event> group) {
+    private void chooseRoom(List<SportsCatalog.Event> group, Object tag) {
         if (group.size() == 1) {
             SportsCatalog.Event item = group.get(0);
+            rememberListingPosition(tag);
             openPlayback(item.title,item.playback);
             return;
         }
@@ -486,6 +573,7 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle(group.get(0).title).setItems(labels,(dialog,index) -> {
             SportsCatalog.Event room = group.get(index);
+            rememberListingPosition(tag);
             openPlayback(room.title,room.playback);
         }).show();
     }
@@ -543,7 +631,10 @@ public final class MainActivity extends Activity {
         card.setClickable(true);
         card.setBackground(controlBackground());
         card.setPadding(dp(12),dp(9),dp(15),dp(9));
-        card.setOnClickListener(view -> openRoom(url,title));
+        card.setOnClickListener(view -> {
+            rememberListingPosition(view.getTag());
+            openRoom(url,title);
+        });
         card.setOnLongClickListener(view -> {
             favoriteActions(url);
             return true;
@@ -725,14 +816,72 @@ public final class MainActivity extends Activity {
     }
 
     private void renderTelevisionChannels() {
-        notice.setText(importingChannels ? "正在导入频道…" : (officialChannels.size() + localBroadcasters.size()) + " 个官方入口 · "
-                + importedChannels.size() + " 个自定义频道");
-        if (!importedChannels.isEmpty()) addTelevisionGroup("我的频道", importedChannels, true);
-        addTelevisionGroup("央视 · 官方网页", officialChannels, false);
-        addTelevisionGroup("地方台 · 官方网页", localBroadcasters, false);
+        List<TelevisionChannels.Channel> channels = new ArrayList<>(cctvChannels);
+        channels.addAll(publicChannels);
+        channels.addAll(regionalChannels);
+        channels.addAll(gansuUpdates);
+        channels.addAll(vbskyChannels);
+        List<TelevisionChannels.Station> cctv = new ArrayList<>();
+        List<TelevisionChannels.Station> satellite = new ArrayList<>();
+        List<TelevisionChannels.Station> regional = new ArrayList<>();
+        List<TelevisionChannels.Station> international = new ArrayList<>();
+        List<TelevisionChannels.Channel> showcase = new ArrayList<>(internationalSeeds);
+        showcase.addAll(internationalUpdates);
+        international.addAll(TelevisionChannels.groupStations(showcase));
+        for (TelevisionChannels.Station station : TelevisionChannels.groupStations(channels)) {
+            if (station.key.startsWith("cctv-")) {
+                cctv.add(station);
+            } else if (station.name.endsWith("卫视")) {
+                satellite.add(station);
+            } else regional.add(station);
+        }
+        List<TelevisionChannels.Station> imported = TelevisionChannels.groupStations(importedChannels);
+        televisionStations.clear();
+        televisionStations.addAll(cctv);
+        televisionStations.addAll(satellite);
+        televisionStations.addAll(regional);
+        televisionStations.addAll(international);
+        importedStationStart = televisionStations.size();
+        televisionStations.addAll(imported);
+        satelliteStart = cctv.size();
+        regionalStart = satelliteStart + satellite.size();
+        internationalStart = regionalStart + regional.size();
+        List<List<TelevisionChannels.Station>> groups = java.util.Arrays.asList(cctv, satellite, regional, international, imported);
+        int visible = 0;
+        int start = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            List<TelevisionChannels.Station> group = groups.get(i);
+            if (includesTelevisionGroup(TV_GROUPS[i + 1]) && !group.isEmpty()) {
+                addTelevisionGroup(i == 1 ? "国内卫视" : TV_GROUPS[i + 1], group, start);
+                visible += group.size();
+            }
+            start += group.size();
+        }
+        notice.setText(importingChannels ? "正在导入频道…" : refreshingTelevision || refreshingVbsky
+                ? "正在更新电视直播…" : visible + " 个频道");
     }
 
-    private void addTelevisionGroup(String title, List<TelevisionChannels.Channel> channels, boolean direct) {
+    private int televisionGroup(int index) {
+        if (index >= importedStationStart) return 5;
+        if (index >= internationalStart) return 4;
+        if (index >= regionalStart) return 3;
+        if (index >= satelliteStart) return 2;
+        return 1;
+    }
+
+    private List<Integer> televisionIndexes(int group) {
+        List<Integer> indexes = new ArrayList<>();
+        for (int i = 0; i < televisionStations.size(); i++) {
+            if (group == 0 || televisionGroup(i) == group) indexes.add(i);
+        }
+        return indexes;
+    }
+
+    private boolean includesTelevisionGroup(String group) {
+        return "全部".equals(televisionFilter) || televisionFilter.equals(group);
+    }
+
+    private void addTelevisionGroup(String title, List<TelevisionChannels.Station> channels, int start) {
         TextView heading = text(title,16,ACCENT);
         heading.setPadding(dp(6),dp(8),dp(6),dp(8));
         list.addView(heading);
@@ -743,13 +892,16 @@ public final class MainActivity extends Activity {
                 line = row();
                 list.addView(line);
             }
-            TelevisionChannels.Channel channel = channels.get(i);
+            TelevisionChannels.Station channel = channels.get(i);
+            int index = start + i;
+            String tag = televisionStationTag(index);
             Button entry = button(channel.name,() -> {
-                if (direct) openRoom(channel.address,channel.name);
-                else openOfficialChannel(channel);
+                rememberListingPosition(tag);
+                playbackTelevisionGroup = java.util.Arrays.asList(TV_GROUPS).indexOf(televisionFilter);
+                openTelevisionStation(index);
             });
-            entry.setTag("tv:" + channel.address);
-            entry.setContentDescription(channel.name + (direct ? "，应用内播放" : "，打开官方网页"));
+            entry.setTag(tag);
+            entry.setContentDescription(channel.name + "，应用内播放");
             LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0,dp(50),1);
             space.setMargins(dp(4),dp(3),dp(4),dp(3));
             line.addView(entry,space);
@@ -759,23 +911,143 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void openOfficialChannel(TelevisionChannels.Channel channel) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(channel.address)));
-        } catch (ActivityNotFoundException | SecurityException unavailable) {
-            LinearLayout content = column();
-            content.setGravity(Gravity.CENTER_HORIZONTAL);
-            ImageView image = new ImageView(this);
-            try {
-                image.setImageBitmap(qr(channel.address));
-                image.setContentDescription("扫码打开央视官方网页");
-                content.addView(image,new LinearLayout.LayoutParams(dp(180),dp(180)));
-            } catch (Exception error) {
-                content.addView(text(channel.address,14,TEXT));
-            }
-            new AlertDialog.Builder(this).setTitle(channel.name + " · 手机扫码观看")
-                    .setView(content).setPositiveButton("关闭",null).show();
+    private String televisionStationTag(int index) {
+        return (index < importedStationStart ? "tv:" : "tv-import:") + televisionStations.get(index).key;
+    }
+
+    private void openTelevisionStation(int index) {
+        televisionStationIndex = index;
+        returnFocusTag = televisionStationTag(index);
+        TelevisionChannels.Station channel = televisionStations.get(index);
+        openPlayback(channel.name, () -> {
+            List<LiveSource.Stream> candidates = new ArrayList<>();
+            for (String address : channel.addresses) candidates.addAll(LiveSource.streams(address));
+            return candidates;
+        }, true);
+    }
+
+    private void showTelevisionStationList() {
+        if (televisionStationDialog != null) return;
+        LinearLayout layout = row();
+        layout.setBackgroundColor(0xd9252230);
+
+        LinearLayout categories = column();
+        categories.setPadding(dp(10), dp(16), dp(10), dp(14));
+        categories.setBackgroundColor(0x74221a29);
+        layout.addView(categories, new LinearLayout.LayoutParams(dp(mobile ? 99 : 116), -2));
+        TextView categoryLabel = compactLabel(this, "分类", 13, MUTED, true);
+        categoryLabel.setPadding(dp(9), 0, 0, 0);
+        categoryLabel.setGravity(Gravity.CENTER_VERTICAL);
+        categories.addView(categoryLabel, new LinearLayout.LayoutParams(-1, dp(34)));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(0x667c6a89);
+        layout.addView(divider, new LinearLayout.LayoutParams(dp(1), -1));
+
+        LinearLayout stationColumn = column();
+        stationColumn.setPadding(dp(12), dp(16), dp(12), dp(10));
+        layout.addView(stationColumn, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout heading = row();
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(dp(12), 0, dp(9), 0);
+        TextView title = compactLabel(this, "电视频道", 18, TEXT, true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView channelCount = compactLabel(this, "", 12, MUTED, false);
+        heading.addView(channelCount);
+        stationColumn.addView(heading, new LinearLayout.LayoutParams(-1, dp(34)));
+
+        ListView stations = new ListView(this);
+        stations.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        stations.setDivider(new ColorDrawable(0x407c6a89));
+        stations.setDividerHeight(dp(1));
+        stations.setSelector(surface(this, 0x98594068, ACCENT, 7, 1));
+        stationColumn.addView(stations, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(layout);
+        List<Integer> indexes = new ArrayList<>();
+        Runnable updateStations = () -> {
+            indexes.clear();
+            indexes.addAll(televisionIndexes(playbackTelevisionGroup));
+            channelCount.setText(indexes.size() + " 个");
+            List<String> names = new ArrayList<>();
+            for (int index : indexes) names.add(televisionStations.get(index).name);
+            stations.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_single_choice, names) {
+                @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                    CheckedTextView entry = (CheckedTextView) super.getView(position, convertView, parent);
+                    entry.setLayoutParams(new AbsListView.LayoutParams(-1, dp(mobile ? 45 : 48)));
+                    entry.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                    entry.setSingleLine();
+                    entry.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    entry.setPaddingRelative(dp(12), 0, dp(9), 0);
+                    entry.setTextSize(mobile ? 14 : 16);
+                    entry.setTextColor(new ColorStateList(
+                            new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, TEXT}));
+                    entry.setCheckMarkTintList(new ColorStateList(
+                            new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, Color.TRANSPARENT}));
+                    return entry;
+                }
+            });
+            int current = indexes.indexOf(televisionStationIndex);
+            if (current >= 0) stations.setItemChecked(current, true);
+            stations.setSelection(Math.max(0, current));
+        };
+        Map<Integer, Button> categoryButtons = new LinkedHashMap<>();
+        for (int group = 0; group < TV_GROUPS.length; group++) {
+            int selectedGroup = group;
+            if (televisionIndexes(group).isEmpty()) continue;
+            Button category = button(TV_GROUPS[group], () -> {
+                playbackTelevisionGroup = selectedGroup;
+                for (Map.Entry<Integer, Button> entry : categoryButtons.entrySet()) {
+                    entry.getValue().setSelected(entry.getKey() == selectedGroup);
+                }
+                updateStations.run();
+                stations.requestFocus();
+            });
+            category.setSelected(group == playbackTelevisionGroup);
+            category.setOnKeyListener((view, key, event) -> key == KeyEvent.KEYCODE_DPAD_RIGHT
+                    && event.getAction() == KeyEvent.ACTION_DOWN && stations.requestFocus());
+            categoryButtons.put(group, category);
+            category.setTextSize(mobile ? 13 : 15);
+            LinearLayout.LayoutParams categorySpace = new LinearLayout.LayoutParams(-1, dp(43));
+            categorySpace.bottomMargin = dp(5);
+            categories.addView(category, categorySpace);
         }
+        stations.setOnKeyListener((view, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            Button current = categoryButtons.get(playbackTelevisionGroup);
+            return current != null && current.requestFocus();
+        });
+        stations.setOnItemClickListener((parent, view, position, id) -> {
+            int index = indexes.get(position);
+            dialog.dismiss();
+            if (index != televisionStationIndex) openTelevisionStation(index);
+        });
+        updateStations.run();
+        televisionStationDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            televisionStationDialog = null;
+            if (watching && televisionStationIndex >= 0) playbackStage.requestFocusFromTouch();
+        });
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            window.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+            window.setGravity(Gravity.LEFT | Gravity.TOP);
+        }
+        dialog.show();
+        if (window != null) {
+            Configuration screen = getResources().getConfiguration();
+            int width = mobile ? Math.min(380, screen.screenWidthDp - 26)
+                    : Math.min(540, Math.max(355, screen.screenWidthDp * 42 / 100));
+            window.setLayout(dp(width), WindowManager.LayoutParams.MATCH_PARENT);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        }
+        stations.requestFocus();
+        stations.setSelection(Math.max(0, indexes.indexOf(televisionStationIndex)));
     }
 
     private void chooseTelevisionImport() {
@@ -841,6 +1113,138 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void loadPublicChannels(SharedPreferences settings) {
+        JSONObject config;
+        try {
+            config = new JSONObject(readBundledPlaylist("television-defaults.json"));
+        } catch (org.json.JSONException error) {
+            config = new JSONObject();
+        }
+        String group = config.optString("defaultFilter");
+        if (java.util.Arrays.asList(TV_GROUPS).subList(0, 5).contains(group)) televisionFilter = group;
+        televisionRefreshInterval = TimeUnit.HOURS.toMillis(Math.max(1, config.optInt("refreshHours", 6)));
+        vbskyConfig = config.optJSONObject("vbskycn");
+        vbskyChannels = TelevisionChannels.parse(settings.getString(TV_VBSKY_PLAYLIST, ""));
+        gansuUpdates = TelevisionChannels.parse(settings.getString(TV_GANSU_PLAYLIST, ""));
+        regionalChannels = TelevisionChannels.parse(readBundledPlaylist(config.optString("regionalFallback", "regional-tv.m3u")));
+        internationalSeeds = TelevisionChannels.parse(readBundledPlaylist(config.optString("internationalFallback", "international-tv.m3u")));
+        internationalUpdates = TelevisionChannels.parse(settings.getString(TV_INTERNATIONAL_PLAYLIST, ""));
+        publicChannels = TelevisionChannels.parsePublic(settings.getString(TV_PLAYLIST, ""));
+        if (!publicChannels.isEmpty()) return;
+        publicChannels = TelevisionChannels.parsePublic(readBundledPlaylist(config.optString("publicFallback", "public-tv.m3u")));
+    }
+
+    private String readBundledPlaylist(String asset) {
+        try {
+            return TelevisionChannels.read(getAssets().open(asset));
+        } catch (java.io.IOException error) {
+            android.util.Log.w("YingqiTV", "Could not read bundled playlist " + asset, error);
+            return "";
+        }
+    }
+
+    private void refreshTelevision(boolean manual) {
+        refreshVbsky(manual);
+        if (refreshingTelevision) return;
+        SharedPreferences settings = getPreferences(MODE_PRIVATE);
+        long updatedAt = settings.getLong(TV_PLAYLIST_UPDATED, 0);
+        long age = System.currentTimeMillis() - updatedAt;
+        if (!manual && ((age >= 0 && age < televisionRefreshInterval)
+                || SystemClock.elapsedRealtime() < televisionRetryAt)) return;
+        refreshingTelevision = true;
+        populate();
+        io.execute(() -> {
+            String domestic = "";
+            String worldwide = "";
+            try {
+                domestic = TelevisionChannels.fetchPublicPlaylist();
+            } catch (java.io.IOException error) {
+                android.util.Log.w("YingqiTV", "Could not refresh public television channels", error);
+            }
+            try {
+                worldwide = IptvShowcase.fetch(internationalSeeds);
+            } catch (java.io.IOException error) {
+                android.util.Log.w("YingqiTV", "Could not refresh international television channels", error);
+            }
+            String gansu = "";
+            try {
+                gansu = GansuTelevision.fetch();
+            } catch (java.io.IOException error) {
+                android.util.Log.w("YingqiTV", "Could not refresh Gansu television channels", error);
+            }
+            String domesticResult = domestic;
+            String internationalResult = worldwide;
+            String gansuResult = gansu;
+            handler.post(() -> finishTelevisionRefresh(domesticResult, internationalResult, gansuResult, manual));
+        });
+    }
+
+    private void finishTelevisionRefresh(String playlist, String worldwide, String gansu, boolean manual) {
+        if (isDestroyed()) return;
+        refreshingTelevision = false;
+        List<TelevisionChannels.Channel> channels = TelevisionChannels.parsePublic(playlist);
+        List<TelevisionChannels.Channel> international = TelevisionChannels.parse(worldwide);
+        List<TelevisionChannels.Channel> gansuChannels = TelevisionChannels.parse(gansu);
+        if (channels.isEmpty() && international.isEmpty() && gansuChannels.isEmpty()) {
+            televisionRetryAt = SystemClock.elapsedRealtime() + TV_RETRY_INTERVAL_MS;
+            if (manual && showTelevision && !watching) {
+                Toast.makeText(this, "频道列表暂时无法更新", Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            televisionRetryAt = 0;
+            SharedPreferences.Editor settings = getPreferences(MODE_PRIVATE).edit();
+            if (!channels.isEmpty()) {
+                publicChannels = channels;
+                settings.putString(TV_PLAYLIST, playlist);
+            }
+            if (!international.isEmpty()) {
+                internationalUpdates = international;
+                settings.putString(TV_INTERNATIONAL_PLAYLIST, worldwide);
+            }
+            if (!gansuChannels.isEmpty()) {
+                gansuUpdates = gansuChannels;
+                settings.putString(TV_GANSU_PLAYLIST, gansu);
+                android.util.Log.i("YingqiTV", "Gansu TV: " + gansuChannels.size() + " routes");
+            }
+            settings.putLong(TV_PLAYLIST_UPDATED, System.currentTimeMillis()).apply();
+        }
+        if (showTelevision && !watching) populate();
+    }
+
+    private void refreshVbsky(boolean manual) {
+        if (vbskyConfig == null || refreshingVbsky) return;
+        SharedPreferences settings = getPreferences(MODE_PRIVATE);
+        long age = System.currentTimeMillis() - settings.getLong(TV_VBSKY_UPDATED, 0);
+        if (!manual && ((age >= 0 && age < televisionRefreshInterval)
+                || SystemClock.elapsedRealtime() < vbskyRetryAt)) return;
+        refreshingVbsky = true;
+        if (showTelevision && !watching) populate();
+        catalogWork.execute(() -> {
+            String playlist = "";
+            try {
+                playlist = VbskycnDirectory.fetch(vbskyConfig);
+            } catch (java.io.IOException error) {
+                android.util.Log.w("YingqiTV", "Could not refresh vbskycn channels", error);
+            }
+            String result = playlist;
+            handler.post(() -> {
+                if (isDestroyed()) return;
+                refreshingVbsky = false;
+                List<TelevisionChannels.Channel> channels = TelevisionChannels.parse(result);
+                if (!channels.isEmpty()) {
+                    vbskyChannels = channels;
+                    vbskyRetryAt = 0;
+                    settings.edit().putString(TV_VBSKY_PLAYLIST, result)
+                            .putLong(TV_VBSKY_UPDATED, System.currentTimeMillis()).apply();
+                    android.util.Log.i("YingqiTV", "vbskycn TV: " + channels.size() + " routes");
+                } else {
+                    vbskyRetryAt = SystemClock.elapsedRealtime() + TV_RETRY_INTERVAL_MS;
+                }
+                if (showTelevision && !watching) populate();
+            });
+        });
+    }
+
     private void importTelevision(java.util.concurrent.Callable<String> read) {
         if (importingChannels) return;
         importingChannels = true;
@@ -887,9 +1291,20 @@ public final class MainActivity extends Activity {
         openPlayback(title,() -> LiveSource.streams(url));
     }
 
+    private void rememberListingPosition(Object tag) {
+        returnFocusTag = tag;
+        returnScrollOffset = cardScroll.getScrollY();
+    }
+
     private void openPlayback(String title, SportsCatalog.Playback playback) {
+        openPlayback(title, playback, false);
+    }
+
+    private void openPlayback(String title, SportsCatalog.Playback playback, boolean preferNetworkSpeed) {
         watching = true;
+        televisionPlayback = preferNetworkSpeed;
         int request = ++roomRequest;
+        cancelRoomLoad();
         closeLineChooser();
         releasePlayer();
         streams = new ArrayList<>();
@@ -922,7 +1337,7 @@ public final class MainActivity extends Activity {
         if (mobile) dock.addView(horizontalScroller(controls),new LinearLayout.LayoutParams(-1,-2));
         playbackBack = button("返回", this::showHome);
         controls.addView(playbackBack,chipSpace(dp(39)));
-        controls.addView(button("重新检查", () -> openPlayback(title, playback)),chipSpace(dp(39)));
+        controls.addView(button("重新检查", () -> openPlayback(title, playback, preferNetworkSpeed)),chipSpace(dp(39)));
         controls.addView(button("换线路", this::showLineChooser),chipSpace(dp(39)));
         playbackButton = button("暂停", () -> {
             if (player == null) return;
@@ -950,18 +1365,23 @@ public final class MainActivity extends Activity {
         stage.addView(dock,dockSpace);
         setContentView(stage);
         showRoomLoading(true);
-        playbackBack.requestFocus();
-        io.execute(() -> {
+        if (televisionStationIndex >= 0 && !mobile) playbackStage.requestFocusFromTouch();
+        else playbackBack.requestFocus();
+        roomLoad = io.submit(() -> {
             try {
                 List<LiveSource.Stream> result = playback.load();
                 if (result.isEmpty()) throw new java.io.IOException("当前房间没有公开可播放的直播。");
-                Map<LiveSource.Stream, LineQuality> measured = probeInitialQualities(result);
+                if (preferNetworkSpeed) orderTelevisionLines(result);
+                Map<LiveSource.Stream, LineQuality> measured = preferNetworkSpeed
+                        ? Collections.emptyMap() : probeInitialQualities(result);
                 handler.post(() -> {
                     if (isDestroyed() || request != roomRequest) return;
                     streams = result;
                     lineQuality.putAll(measured);
-                    startLine(LineQuality.preferred(streams, lineQuality).get(0), true);
+                    startLine(preferNetworkSpeed ? 0 : LineQuality.preferred(streams, lineQuality).get(0), true);
                 });
+            } catch (InterruptedException canceled) {
+                Thread.currentThread().interrupt();
             } catch (Exception | LinkageError ex) {
                 String message = ex.getMessage();
                 boolean offline = message != null && (message.startsWith("主播") || message.startsWith("当前房间") || message.startsWith("开播了"));
@@ -974,6 +1394,45 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void cancelRoomLoad() {
+        if (roomLoad == null) return;
+        roomLoad.cancel(true);
+        roomLoad = null;
+    }
+
+    private void orderTelevisionLines(List<LiveSource.Stream> candidates) throws Exception {
+        if (candidates.size() < 2) return;
+        ExecutorCompletionService<Map.Entry<LiveSource.Stream, Long>> probes =
+                new ExecutorCompletionService<>(qualityWork);
+        List<Future<Map.Entry<LiveSource.Stream, Long>>> pending = new ArrayList<>();
+        for (LiveSource.Stream stream : candidates) {
+            pending.add(probes.submit(() -> {
+                long speed = 0;
+                try {
+                    speed = LineQuality.probeNetworkSpeed(stream);
+                } catch (Exception | LinkageError ignored) {
+                    // A timed-out probe leaves the line available as a backup.
+                }
+                return new java.util.AbstractMap.SimpleImmutableEntry<>(stream, speed);
+            }));
+            if (pending.size() == 4) break;
+        }
+        Map<LiveSource.Stream, Long> speeds = new LinkedHashMap<>();
+        long deadline = SystemClock.elapsedRealtime() + 2000;
+        try {
+            for (int i = 0; i < pending.size(); i++) {
+                Future<Map.Entry<LiveSource.Stream, Long>> next = probes.poll(
+                        Math.max(0, deadline - SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS);
+                if (next == null) break;
+                Map.Entry<LiveSource.Stream, Long> sample = next.get();
+                speeds.put(sample.getKey(), sample.getValue());
+            }
+        } finally {
+            for (Future<?> probe : pending) probe.cancel(true);
+        }
+        LineQuality.sortByNetworkSpeed(candidates, speeds);
     }
 
     private Map<LiveSource.Stream, LineQuality> probeInitialQualities(List<LiveSource.Stream> candidates) throws Exception {
@@ -1091,11 +1550,14 @@ public final class MainActivity extends Activity {
         LiveSource.Stream stream = streams.get(index);
         notice.setVisibility(View.GONE);
         playbackButton.setVisibility(View.GONE);
+        RoomLoadingView.LineTransfer transfer = new RoomLoadingView.LineTransfer();
+        roomLoading.setTransfer(transfer);
         showRoomLoading(true);
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent(LiveSource.DESKTOP_AGENT)
                 .setConnectTimeoutMs(8000)
-                .setReadTimeoutMs(8000);
+                .setReadTimeoutMs(8000)
+                .setTransferListener(transfer);
         if (stream.referer != null) {
             http.setDefaultRequestProperties(Collections.singletonMap("Referer", stream.referer));
         }
@@ -1103,17 +1565,58 @@ public final class MainActivity extends Activity {
         if (LiveSource.isDirectoryRoom(stream.referer)
                 && androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) {
             segments = new HlsSegmentClock();
-            http.setTransferListener(segments);
         }
-        ExoPlayer session = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+        HlsSegmentClock segmentClock = segments;
+        boolean carrierChannel = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN);
+        ResolvingDataSource.Factory playbackData = new ResolvingDataSource.Factory(() -> {
+            DefaultHttpDataSource data = http.createDataSource();
+            if (segmentClock != null) data.addTransferListener(segmentClock);
+            return data;
+        }, request -> {
+            if (!carrierChannel && "http".equalsIgnoreCase(request.uri.getScheme())) {
+                throw new java.io.IOException("当前线路不支持 HTTP 视频");
+            }
+            return request;
+        });
+        ExoPlayer.Builder playerBuilder = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(playbackData));
+        MediaItem.Builder media = new MediaItem.Builder().setUri(stream.url).setMimeType(stream.mimeType);
+        if (carrierChannel) {
+            // The carrier playlist contains only three ten-second segments.
+            playerBuilder.setLoadControl(new DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(18000, 30000, 2500, 6000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build());
+            media.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                    .setMinPlaybackSpeed(1f)
+                    .setMaxPlaybackSpeed(1f)
+                    .build());
+        }
+        ExoPlayer session = playerBuilder.build();
         player = session;
         playerView.setPlayer(session);
         connectDanmaku(stream, session, segments);
         session.addListener(new Player.Listener() {
+            private boolean ready;
+            private long lastRebuffer;
+
             @Override public void onPlaybackStateChanged(int state) {
                 if (player != session) return;
-                if (state == Player.STATE_BUFFERING) showRoomLoading(true);
-                else if (state == Player.STATE_READY) {
+                cancelPlaybackStallCheck();
+                if (carrierChannel && (state == Player.STATE_BUFFERING || state == Player.STATE_READY)) {
+                    android.util.Log.d("YingqiTV", "CCTV playback "
+                            + (state == Player.STATE_READY ? "ready" : "buffering")
+                            + " bufferMs=" + session.getTotalBufferedDuration()
+                            + " liveOffsetMs=" + session.getCurrentLiveOffset());
+                }
+                if (state == Player.STATE_BUFFERING) {
+                    showRoomLoading(true);
+                    long now = SystemClock.elapsedRealtime();
+                    boolean repeated = ready && lastRebuffer > 0 && now - lastRebuffer <= STALL_WINDOW_MS;
+                    if (ready) lastRebuffer = now;
+                    scheduleStallCheck(repeated ? REPEATED_STALL_MS : ready ? LONG_STALL_MS : SLOW_START_MS);
+                } else if (state == Player.STATE_READY) {
+                    ready = true;
                     showRoomLoading(false);
                     playbackButton.setVisibility(View.VISIBLE);
                     showLineStatus(index, stream);
@@ -1125,7 +1628,31 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onPlayWhenReadyChanged(boolean playWhenReady,int reason) {
-                if (player == session) playbackButton.setText(playWhenReady ? "暂停" : "继续");
+                if (player != session) return;
+                playbackButton.setText(playWhenReady ? "暂停" : "继续");
+                if (!playWhenReady) cancelPlaybackStallCheck();
+                else if (session.getPlaybackState() == Player.STATE_BUFFERING && checkPlaybackStall == null) {
+                    scheduleStallCheck(ready ? LONG_STALL_MS : SLOW_START_MS);
+                }
+            }
+
+            private void scheduleStallCheck(long delay) {
+                checkPlaybackStall = () -> {
+                    checkPlaybackStall = null;
+                    if (player != session || !session.getPlayWhenReady()
+                            || session.getPlaybackState() != Player.STATE_BUFFERING) return;
+                    int candidate = autoFallback ? nextPlaybackLine() : -1;
+                    if (candidate >= 0) {
+                        if (lineDialog == null) {
+                            startLine(candidate, true);
+                            roomLoading.showHint("正在切换线路");
+                            return;
+                        }
+                        scheduleStallCheck(REPEATED_STALL_MS);
+                    }
+                    roomLoading.showHint("线路响应较慢");
+                };
+                handler.postDelayed(checkPlaybackStall, delay);
             }
             @Override public void onVideoSizeChanged(VideoSize size) {
                 if (player != session || size.width <= 0 || size.height <= 0) return;
@@ -1135,14 +1662,13 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPlayerError(PlaybackException error) {
                 if (player != session) return;
-                if (autoFallback) {
-                    for (int candidate : LineQuality.preferred(streams,lineQuality)) {
-                        if (attemptedLines.contains(candidate)) continue;
-                        handler.post(() -> {
-                            if (watching && player == session) startLine(candidate, true);
-                        });
-                        return;
-                    }
+                cancelPlaybackStallCheck();
+                int candidate = autoFallback ? nextPlaybackLine() : -1;
+                if (candidate >= 0) {
+                    handler.post(() -> {
+                        if (watching && player == session) startLine(candidate, true);
+                    });
+                    return;
                 }
                 showRoomLoading(false);
                 playbackButton.setVisibility(View.GONE);
@@ -1150,9 +1676,26 @@ public final class MainActivity extends Activity {
                 showPlaybackMenu();
             }
         });
-        player.setMediaItem(new MediaItem.Builder().setUri(stream.url).setMimeType(stream.mimeType).build());
+        player.setMediaItem(media.build());
         player.prepare();
         player.play();
+    }
+
+    private int nextPlaybackLine() {
+        if (televisionPlayback) {
+            for (int i = 0; i < streams.size(); i++) if (!attemptedLines.contains(i)) return i;
+            return -1;
+        }
+        for (int candidate : LineQuality.preferred(streams,lineQuality)) {
+            if (!attemptedLines.contains(candidate)) return candidate;
+        }
+        return -1;
+    }
+
+    private void cancelPlaybackStallCheck() {
+        if (checkPlaybackStall == null) return;
+        handler.removeCallbacks(checkPlaybackStall);
+        checkPlaybackStall = null;
     }
 
     private void showLineStatus(int index, LiveSource.Stream stream) {
@@ -1162,8 +1705,28 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (watching && televisionStationIndex >= 0 && getCurrentFocus() == playbackStage
+                && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                || key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER)) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) {
+                    showTelevisionStationList();
+                } else {
+                    List<Integer> indexes = televisionIndexes(playbackTelevisionGroup);
+                    int direction = key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                    int position = indexes.indexOf(televisionStationIndex);
+                    if (position < 0 && !indexes.isEmpty()) {
+                        openTelevisionStation(indexes.get(direction > 0 ? 0 : indexes.size() - 1));
+                    } else if (indexes.size() > 1) {
+                        openTelevisionStation(indexes.get((position + direction + indexes.size()) % indexes.size()));
+                    }
+                }
+            }
+            return true;
+        }
         if (watching && event.getAction() == KeyEvent.ACTION_DOWN
-                && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
+                && key == KeyEvent.KEYCODE_DPAD_DOWN
                 && playbackDock != null && playbackDock.getVisibility() != View.VISIBLE) {
             showPlaybackMenu();
             return true;
@@ -1443,6 +2006,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         stopPairing();
+        if (televisionStationDialog != null) televisionStationDialog.dismiss();
+        cancelRoomLoad();
         closeLineChooser();
         releasePlayer();
         handler.removeCallbacksAndMessages(null);
@@ -1457,7 +2022,11 @@ public final class MainActivity extends Activity {
 
     private void releasePlayer() {
         handler.removeCallbacks(hidePlaybackMenu);
-        if (roomLoading != null) showRoomLoading(false);
+        cancelPlaybackStallCheck();
+        if (roomLoading != null) {
+            showRoomLoading(false);
+            roomLoading.setTransfer(null);
+        }
         if (roomDanmaku != null) {
             roomDanmaku.disable();
             roomDanmaku = null;
