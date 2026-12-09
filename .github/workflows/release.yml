@@ -1,4 +1,4 @@
-name: Publish release
+name: Publish Android release
 
 on:
   push:
@@ -7,34 +7,21 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release.yml'
-      - '.github/scripts/test-windows-window.ps1'
       - 'docs/release-notes.md'
+      - 'downloads/SHA256SUMS'
   workflow_dispatch:
 
 concurrency:
-  group: publish-${{ github.ref_type == 'tag' && github.ref_name || 'release-1.0' }}
+  group: publish-${{ github.ref_type == 'tag' && github.ref_name || 'release-1.1' }}
 
 env:
-  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'release-1.0' }}
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'release-1.1' }}
 
 permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 9
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify the Windows app window
-        shell: powershell
-        run: |
-          $version = $env:RELEASE_TAG -replace '^release-', ''
-          ./.github/scripts/test-windows-window.ps1 "downloads/yingqi-windows-x64-$version.exe"
   publish:
-    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,43 +30,46 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify and publish downloads
+      - name: Verify and publish Android packages
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           version="${RELEASE_TAG#release-}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
-          (cd downloads && sha256sum -c SHA256SUMS)
-          windows="yingqi-windows-x64-$version.exe"
           mobile="yingqi-android-mobile-$version.apk"
           tv="yingqi-android-tv-$version.apk"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            [[ "$GITHUB_REF" == refs/heads/main ]] || exit 0
-            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.assets')
-            published_digest() {
-              jq -r --arg name "$1" '.[] | select(.name == $name) | .digest' <<< "$assets"
-            }
-            local_digest() {
-              printf 'sha256:%s\n' "$(sha256sum "downloads/$1" | cut -d ' ' -f 1)"
-            }
-            if [[ "$(local_digest "$windows")" != "$(published_digest "$windows")" ]]; then
-              echo 'The published Windows installer does not match the checksum manifest.' >&2
-              exit 1
-            fi
-            for asset in "$mobile" "$tv" SHA256SUMS; do
-              if [[ "$(local_digest "$asset")" != "$(published_digest "$asset")" ]]; then
-                gh release upload "$RELEASE_TAG" --clobber "downloads/$asset"
-              fi
-            done
-            gh release edit "$RELEASE_TAG" --notes-file docs/release-notes.md
-            exit 0
-          fi
+          (cd downloads && sha256sum -c SHA256SUMS)
           git fetch --depth=1 origin tag "$RELEASE_TAG"
           git show "refs/tags/$RELEASE_TAG:downloads/SHA256SUMS" | cmp - downloads/SHA256SUMS
-          gh release create "$RELEASE_TAG" --verify-tag --title "映栖台 $version" --latest \
-            --notes-file docs/release-notes.md \
-            "downloads/$windows" \
-            "downloads/$mobile" \
-            "downloads/$tv" \
-            downloads/SHA256SUMS
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --title "映栖台 $version" --latest \
+              --notes-file docs/release-notes.md \
+              "downloads/$mobile" "downloads/$tv" downloads/SHA256SUMS
+          fi
+      - name: Retire the Windows download from 1.0
+        if: env.RELEASE_TAG == 'release-1.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          old=release-1.0
+          archive=$(mktemp -d)
+          trap 'rm -rf "$archive"' EXIT
+          (cd downloads && sha256sum -c SHA256SUMS-1.0)
+          cp downloads/SHA256SUMS-1.0 "$archive/SHA256SUMS"
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$old" --jq '.assets')
+          digest() {
+            jq -r --arg name "$1" '.[] | select(.name == $name) | .digest' <<< "$assets"
+          }
+          while read -r checksum filename; do
+            [[ "$(digest "$filename")" == "sha256:$checksum" ]]
+          done < "$archive/SHA256SUMS"
+          checksum=$(sha256sum "$archive/SHA256SUMS" | cut -d ' ' -f 1)
+          if [[ "$(digest SHA256SUMS)" != "sha256:$checksum" ]]; then
+            gh release upload "$old" --clobber "$archive/SHA256SUMS"
+          fi
+          gh release edit "$old" --notes-file docs/release-1.0-notes.md
+          if [[ -n "$(digest yingqi-windows-x64-1.0.exe)" ]]; then
+            gh release delete-asset "$old" yingqi-windows-x64-1.0.exe --yes
+          fi

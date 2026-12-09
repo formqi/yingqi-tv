@@ -2,7 +2,10 @@ package local.footballroom.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.text.InputType;
@@ -31,6 +34,8 @@ import androidx.media3.ui.PlayerView;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.qrcode.QRCodeWriter;
 import java.net.Inet4Address;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +56,7 @@ import static local.footballroom.tv.TvDesign.*;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class MainActivity extends Activity {
     private static final int PAGE_CARDS = 20;
+    private static final int IMPORT_CHANNELS = 13;
     private static final long PLAYBACK_MENU_TIMEOUT_MS = 3000;
     private static final String[] DANMAKU_COLOR_NAMES = {"白色","紫色","青色","黄色"};
     private static final int[] DANMAKU_COLORS = {Color.WHITE,0xffd5bcff,0xff82efcd,0xffffdf72};
@@ -76,6 +82,7 @@ public final class MainActivity extends Activity {
     private String sport = "足球", source = SportsCatalog.ALL, query = "", competition = Competition.ALL;
     private int visibleCards = PAGE_CARDS;
     private Button liveNavigation, savedNavigation, searchButton, sourcesButton, competitionButton, refreshButton, manageFavoritesButton;
+    private Button televisionNavigation, importChannelsButton;
     private HorizontalScrollView sourceScroll;
     private static final int CONTENT_LEFT = 22;
     private static final int CONTENT_RIGHT = 22;
@@ -84,6 +91,10 @@ public final class MainActivity extends Activity {
     private final Map<String,Button> sourceChips = new LinkedHashMap<>();
     private TextView summary;
     private boolean showSaved;
+    private boolean showTelevision, importingChannels;
+    private final List<TelevisionChannels.Channel> officialChannels = TelevisionChannels.official();
+    private final List<TelevisionChannels.Channel> localBroadcasters = TelevisionChannels.localBroadcasters();
+    private final List<TelevisionChannels.Channel> importedChannels = new ArrayList<>();
     private List<LiveSource.Stream> streams = new ArrayList<>();
     private final Map<LiveSource.Stream, LineQuality> lineQuality = new LinkedHashMap<>();
     private final Map<LiveSource.Stream, LineQuality> decodedQuality = new LinkedHashMap<>();
@@ -131,6 +142,7 @@ public final class MainActivity extends Activity {
         readFavoriteNames("favoriteCustomNames",customNames);
         readFavoriteNames("favoriteAutomaticNames",automaticNames);
         SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        loadTelevisionChannels(preferences);
         danmakuEnabled = preferences.getBoolean("danmakuEnabled",true);
         danmakuColor = readOption(preferences,"danmakuColor",DANMAKU_COLORS.length);
         danmakuArea = readOption(preferences,"danmakuArea",DANMAKU_AREAS.length);
@@ -176,6 +188,8 @@ public final class MainActivity extends Activity {
         actions.addView(refreshButton,chipSpace(dp(42)));
         manageFavoritesButton = button("管理收藏",this::manageFavorites);
         actions.addView(manageFavoritesButton,chipSpace(dp(42)));
+        importChannelsButton = button("导入频道",this::chooseTelevisionImport);
+        actions.addView(importChannelsButton,chipSpace(dp(42)));
         LinearLayout.LayoutParams headerSpace = new LinearLayout.LayoutParams(-1,-2);
         headerSpace.setMargins(dp(4),dp(10),0,dp(6));
         page.addView(header,headerSpace);
@@ -214,7 +228,8 @@ public final class MainActivity extends Activity {
         cardScroll.addView(list);
         page.addView(cardScroll,new LinearLayout.LayoutParams(-1,0,1));
         populate();
-        if (showSaved) savedNavigation.requestFocus();
+        if (showTelevision) televisionNavigation.requestFocus();
+        else if (showSaved) savedNavigation.requestFocus();
         else tabs.get(sport).requestFocus();
     }
 
@@ -229,9 +244,11 @@ public final class MainActivity extends Activity {
         brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         brand.setPadding(dp(9),0,dp(mobile ? 9 : 26),0);
         navigation.addView(brand);
-        liveNavigation = button(getString(R.string.nav_channels),() -> { showSaved = false; resetListing(); });
-        savedNavigation = button("收藏",() -> { showSaved = true; resetListing(); });
+        liveNavigation = button(getString(R.string.nav_channels),() -> { showTelevision = false; showSaved = false; resetListing(); });
+        televisionNavigation = button("电视直播",() -> { showTelevision = true; showSaved = false; resetListing(); });
+        savedNavigation = button("收藏",() -> { showTelevision = false; showSaved = true; resetListing(); });
         navigation.addView(liveNavigation,chipSpace(dp(37)));
+        navigation.addView(televisionNavigation,chipSpace(dp(37)));
         navigation.addView(savedNavigation,chipSpace(dp(37)));
         navigation.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         Button addLink = button(mobile ? "添加链接" : getString(R.string.add_live_link),
@@ -334,7 +351,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderIfLive() {
-        if (!isDestroyed() && !watching && !showSaved) populate();
+        if (!isDestroyed() && !watching && !showSaved && !showTelevision) populate();
     }
 
     private void populate() {
@@ -342,23 +359,29 @@ public final class MainActivity extends Activity {
         Object focusTag = focused == null ? null : focused.getTag();
         int scrollOffset = cardScroll.getScrollY();
         list.removeAllViews();
-        liveNavigation.setSelected(!showSaved);
+        liveNavigation.setSelected(!showSaved && !showTelevision);
+        televisionNavigation.setSelected(showTelevision);
         savedNavigation.setSelected(showSaved);
         for (Map.Entry<String,Button> tab : tabs.entrySet()) {
             tab.getValue().setSelected(tab.getKey().equals(sport));
         }
-        summary.setText(showSaved ? "我的收藏" : getString(R.string.on_air));
+        summary.setText(showTelevision ? "电视直播" : showSaved ? "我的收藏" : getString(R.string.on_air));
         searchButton.setText(query.isEmpty() ? "搜索" : "搜索中");
         searchButton.setContentDescription(query.isEmpty() ? "搜索" : "搜索：" + query);
-        searchButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
-        sourcesButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
-        refreshButton.setVisibility(showSaved ? View.GONE : View.VISIBLE);
+        int sportsVisibility = showSaved || showTelevision ? View.GONE : View.VISIBLE;
+        searchButton.setVisibility(sportsVisibility);
+        sourcesButton.setVisibility(sportsVisibility);
+        refreshButton.setVisibility(sportsVisibility);
         manageFavoritesButton.setVisibility(showSaved && !saved.isEmpty() ? View.VISIBLE : View.GONE);
+        importChannelsButton.setVisibility(showTelevision ? View.VISIBLE : View.GONE);
+        importChannelsButton.setEnabled(!importingChannels);
         competitionButton.setText(Competition.ALL.equals(competition) ? "赛事筛选" : "赛事 · " + competition);
         competitionButton.setSelected(!Competition.ALL.equals(competition));
-        sportsFilters.setVisibility(showSaved ? View.GONE : View.VISIBLE);
-        sourceScroll.setVisibility(showSaved ? View.GONE : View.VISIBLE);
-        if (showSaved) {
+        sportsFilters.setVisibility(sportsVisibility);
+        sourceScroll.setVisibility(sportsVisibility);
+        if (showTelevision) {
+            renderTelevisionChannels();
+        } else if (showSaved) {
             notice.setText(saved.size() + " 个房间或直播链接");
             if (saved.isEmpty()) list.addView(text("还没有收藏。可以用「添加直播链接」保存房间或直播链接。",16,MUTED));
             for (String url : saved) {
@@ -691,7 +714,7 @@ public final class MainActivity extends Activity {
                         feedErrors.remove(provider);
                         android.util.Log.i("YingqiTV", "Feed " + provider + ": " + events.size() + " events");
                     } else feedErrors.put(provider,problem);
-                    if (!watching && !showSaved && supportsSport(provider)) {
+                    if (!watching && !showSaved && !showTelevision && supportsSport(provider)) {
                         handler.removeCallbacks(renderCatalog);
                         handler.postDelayed(renderCatalog,120);
                     }
@@ -699,6 +722,165 @@ public final class MainActivity extends Activity {
             });
         }
         if (!watching) populate();
+    }
+
+    private void renderTelevisionChannels() {
+        notice.setText(importingChannels ? "正在导入频道…" : (officialChannels.size() + localBroadcasters.size()) + " 个官方入口 · "
+                + importedChannels.size() + " 个自定义频道");
+        if (!importedChannels.isEmpty()) addTelevisionGroup("我的频道", importedChannels, true);
+        addTelevisionGroup("央视 · 官方网页", officialChannels, false);
+        addTelevisionGroup("地方台 · 官方网页", localBroadcasters, false);
+    }
+
+    private void addTelevisionGroup(String title, List<TelevisionChannels.Channel> channels, boolean direct) {
+        TextView heading = text(title,16,ACCENT);
+        heading.setPadding(dp(6),dp(8),dp(6),dp(8));
+        list.addView(heading);
+        int columns = mobile ? 2 : 4;
+        LinearLayout line = null;
+        for (int i = 0; i < channels.size(); i++) {
+            if (i % columns == 0) {
+                line = row();
+                list.addView(line);
+            }
+            TelevisionChannels.Channel channel = channels.get(i);
+            Button entry = button(channel.name,() -> {
+                if (direct) openRoom(channel.address,channel.name);
+                else openOfficialChannel(channel);
+            });
+            entry.setTag("tv:" + channel.address);
+            entry.setContentDescription(channel.name + (direct ? "，应用内播放" : "，打开官方网页"));
+            LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0,dp(50),1);
+            space.setMargins(dp(4),dp(3),dp(4),dp(3));
+            line.addView(entry,space);
+        }
+        for (int count = channels.size() % columns; count > 0 && count < columns; count++) {
+            line.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        }
+    }
+
+    private void openOfficialChannel(TelevisionChannels.Channel channel) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(channel.address)));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            LinearLayout content = column();
+            content.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView image = new ImageView(this);
+            try {
+                image.setImageBitmap(qr(channel.address));
+                image.setContentDescription("扫码打开央视官方网页");
+                content.addView(image,new LinearLayout.LayoutParams(dp(180),dp(180)));
+            } catch (Exception error) {
+                content.addView(text(channel.address,14,TEXT));
+            }
+            new AlertDialog.Builder(this).setTitle(channel.name + " · 手机扫码观看")
+                    .setView(content).setPositiveButton("关闭",null).show();
+        }
+    }
+
+    private void chooseTelevisionImport() {
+        new AlertDialog.Builder(this).setTitle("导入 M3U 频道列表")
+                .setItems(new String[]{"从文件导入","从 HTTPS 地址导入"}, (dialog, index) -> {
+                    if (index == 0) {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+                        try {
+                            startActivityForResult(intent,IMPORT_CHANNELS);
+                        } catch (ActivityNotFoundException unavailable) {
+                            showTelevisionPlaylistUrl();
+                        }
+                    } else showTelevisionPlaylistUrl();
+                }).setNegativeButton("取消",null).show();
+    }
+
+    private void showTelevisionPlaylistUrl() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("https://…/channels.m3u");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("频道列表地址")
+                .setView(input).setNegativeButton("取消",null).setPositiveButton("导入",null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String address = input.getText().toString().trim();
+            Uri uri = Uri.parse(address);
+            if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
+                input.setError("请输入 HTTPS 频道列表地址");
+                return;
+            }
+            dialog.dismiss();
+            importTelevision(() -> {
+                HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+                try {
+                    return TelevisionChannels.read(connection.getInputStream());
+                } finally {
+                    connection.disconnect();
+                }
+            });
+        }));
+        dialog.show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request == IMPORT_CHANNELS && result == RESULT_OK && data != null && data.getData() != null) {
+            Uri document = data.getData();
+            importTelevision(() -> TelevisionChannels.read(getContentResolver().openInputStream(document)));
+        }
+    }
+
+    private void loadTelevisionChannels(SharedPreferences settings) {
+        try {
+            JSONArray savedChannels = new JSONArray(settings.getString("televisionChannels","[]"));
+            for (int i = 0; i < savedChannels.length(); i++) {
+                JSONObject item = savedChannels.getJSONObject(i);
+                importedChannels.add(new TelevisionChannels.Channel(item.getString("name"),item.getString("address")));
+            }
+        } catch (org.json.JSONException ignored) {
+            importedChannels.clear();
+        }
+    }
+
+    private void importTelevision(java.util.concurrent.Callable<String> read) {
+        if (importingChannels) return;
+        importingChannels = true;
+        if (showTelevision && !watching) populate();
+        io.execute(() -> {
+            List<TelevisionChannels.Channel> parsed;
+            try {
+                parsed = TelevisionChannels.parse(read.call());
+            } catch (Exception error) {
+                parsed = null;
+            }
+            List<TelevisionChannels.Channel> result = parsed;
+            handler.post(() -> finishTelevisionImport(result));
+        });
+    }
+
+    private void finishTelevisionImport(List<TelevisionChannels.Channel> result) {
+        if (isDestroyed()) return;
+        importingChannels = false;
+        String message;
+        if (result == null) message = "导入失败，请检查文件或列表地址。";
+        else if (result.isEmpty()) message = "列表里没有可播放的 HTTPS 频道直链。";
+        else {
+            Map<String,TelevisionChannels.Channel> merged = new LinkedHashMap<>();
+            for (TelevisionChannels.Channel item : importedChannels) merged.put(item.address,item);
+            for (TelevisionChannels.Channel item : result) merged.put(item.address,item);
+            JSONArray snapshot = new JSONArray();
+            for (TelevisionChannels.Channel item : merged.values()) {
+                Map<String,String> entry = new LinkedHashMap<>();
+                entry.put("name",item.name);
+                entry.put("address",item.address);
+                snapshot.put(new JSONObject(entry));
+            }
+            importedChannels.clear();
+            importedChannels.addAll(merged.values());
+            getPreferences(MODE_PRIVATE).edit().putString("televisionChannels",snapshot.toString()).apply();
+            message = "已读取 " + result.size() + " 个频道";
+        }
+        if (showTelevision && !watching) populate();
+        Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
     }
 
     private void openRoom(String url, String title) {
@@ -1152,6 +1334,7 @@ public final class MainActivity extends Activity {
             }
             dialog.dismiss();
             save(url,name.getText().toString().trim());
+            showTelevision = false;
             showSaved = true;
             resetListing();
         }));
