@@ -158,6 +158,9 @@ public final class MainActivity extends Activity {
     private int roomRequest, line;
     private boolean watching;
     private boolean televisionPlayback;
+    private boolean searchedForStation;
+    private ExoPlayer waitingForRoutes;
+    private final Runnable routeTimeout = () -> finishRouteSearch(true);
     private boolean mobile;
 
     @Override public void onCreate(Bundle state) {
@@ -173,7 +176,7 @@ public final class MainActivity extends Activity {
             JSONArray links = new JSONArray(getPreferences(MODE_PRIVATE).getString("links", "[]"));
             for (int i = 0; i < links.length(); i++) {
                 String url = links.optString(i);
-                if (LiveSource.valid(url)) saved.add(url);
+                if (LiveSource.valid(url) || isCatalogFavorite(url)) saved.add(url);
             }
         } catch (org.json.JSONException ex) {
             android.util.Log.w("YingqiTV", "Could not read local favorites", ex);
@@ -563,7 +566,7 @@ public final class MainActivity extends Activity {
         if (group.size() == 1) {
             SportsCatalog.Event item = group.get(0);
             rememberListingPosition(tag);
-            openPlayback(item.title,item.playback);
+            openEvent(item);
             return;
         }
         String[] labels = new String[group.size()];
@@ -574,8 +577,24 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(group.get(0).title).setItems(labels,(dialog,index) -> {
             SportsCatalog.Event room = group.get(index);
             rememberListingPosition(tag);
-            openPlayback(room.title,room.playback);
+            openEvent(room);
         }).show();
+    }
+
+    private void openEvent(SportsCatalog.Event event) {
+        String key = event.favoriteUrl.isEmpty() ? "event:" + event.source + ":" + event.id : event.favoriteUrl;
+        openPlayback(event.title, event.playback, false, key);
+    }
+
+    private static boolean isCatalogFavorite(String key) {
+        if (!key.startsWith("event:")) return false;
+        String[] parts = key.split(":", 3);
+        return parts.length == 3 && !parts[2].isEmpty()
+                && java.util.Arrays.asList(SportsCatalog.SOURCES).contains(parts[1]);
+    }
+
+    private static String favoriteSource(String key) {
+        return isCatalogFavorite(key) ? key.split(":", 3)[1] : Uri.parse(key).getHost();
     }
 
     private String favoriteTitle(String url) {
@@ -586,6 +605,7 @@ public final class MainActivity extends Activity {
     private String defaultFavoriteTitle(String url) {
         String label = automaticNames.get(url);
         if (label != null) return label;
+        if (isCatalogFavorite(url)) return favoriteSource(url);
         return LiveSource.isRoom(url)
                 ? "直播房间 " + android.net.Uri.parse(url).getLastPathSegment() : "直播直链";
     }
@@ -603,7 +623,7 @@ public final class MainActivity extends Activity {
     }
 
     private void lookupFavoriteName(String url) {
-        if (!LiveSource.isRoom(url) || !requestedNames.add(url)) return;
+        if (isCatalogFavorite(url) || !LiveSource.isRoom(url) || !requestedNames.add(url)) return;
         favoriteWork.execute(() -> {
             try {
                 String label = LiveSource.favoriteLabel(url);
@@ -622,7 +642,7 @@ public final class MainActivity extends Activity {
 
     private void addFavorite(String url) {
         String title = favoriteTitle(url);
-        String host = android.net.Uri.parse(url).getHost();
+        String host = favoriteSource(url);
         LinearLayout card = row();
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setTag(url);
@@ -640,7 +660,7 @@ public final class MainActivity extends Activity {
             return true;
         });
 
-        TextView kind = text(LiveSource.isRoom(url) ? "房间" : "直链",11,ACCENT);
+        TextView kind = text(isCatalogFavorite(url) || LiveSource.isRoom(url) ? "房间" : "直链",11,ACCENT);
         kind.setGravity(Gravity.CENTER);
         kind.setBackground(surface(this,0xff43314f,0,12,0));
         kind.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -673,7 +693,7 @@ public final class MainActivity extends Activity {
         String[] titles = new String[links.size()];
         for (int i = 0; i < links.size(); i++) {
             String url = links.get(i);
-            titles[i] = favoriteTitle(url) + " · " + android.net.Uri.parse(url).getHost();
+            titles[i] = favoriteTitle(url) + " · " + favoriteSource(url);
         }
         new AlertDialog.Builder(this).setTitle("管理收藏")
                 .setItems(titles,(dialog,index) -> favoriteActions(links.get(index)))
@@ -714,17 +734,20 @@ public final class MainActivity extends Activity {
         populate();
     }
 
+    private void removeFavorite(String url) {
+        if (!saved.remove(url)) return;
+        requestedNames.remove(url);
+        automaticNames.remove(url);
+        customNames.remove(url);
+        writeSaved();
+    }
+
     private void confirmRemoveFavorite(String url) {
         new AlertDialog.Builder(this).setTitle("移除收藏")
-                .setMessage(favoriteTitle(url) + " · " + android.net.Uri.parse(url).getHost())
+                .setMessage(favoriteTitle(url) + " · " + favoriteSource(url))
                 .setNegativeButton("取消",null)
                 .setPositiveButton("移除",(dialog,which) -> {
-                    if (saved.remove(url)) {
-                        requestedNames.remove(url);
-                        automaticNames.remove(url);
-                        customNames.remove(url);
-                        writeSaved();
-                    }
+                    removeFavorite(url);
                     populate();
                     if (!manageFavoritesButton.isShown()) savedNavigation.requestFocus();
                 }).show();
@@ -923,7 +946,7 @@ public final class MainActivity extends Activity {
             List<LiveSource.Stream> candidates = new ArrayList<>();
             for (String address : channel.addresses) candidates.addAll(LiveSource.streams(address));
             return candidates;
-        }, true);
+        }, true, "");
     }
 
     private void showTelevisionStationList() {
@@ -1152,7 +1175,7 @@ public final class MainActivity extends Activity {
         if (!manual && ((age >= 0 && age < televisionRefreshInterval)
                 || SystemClock.elapsedRealtime() < televisionRetryAt)) return;
         refreshingTelevision = true;
-        populate();
+        if (!watching) populate();
         io.execute(() -> {
             String domestic = "";
             String worldwide = "";
@@ -1209,6 +1232,7 @@ public final class MainActivity extends Activity {
             settings.putLong(TV_PLAYLIST_UPDATED, System.currentTimeMillis()).apply();
         }
         if (showTelevision && !watching) populate();
+        finishRouteSearch(!refreshingVbsky);
     }
 
     private void refreshVbsky(boolean manual) {
@@ -1241,6 +1265,7 @@ public final class MainActivity extends Activity {
                     vbskyRetryAt = SystemClock.elapsedRealtime() + TV_RETRY_INTERVAL_MS;
                 }
                 if (showTelevision && !watching) populate();
+                finishRouteSearch(!refreshingTelevision);
             });
         });
     }
@@ -1288,7 +1313,17 @@ public final class MainActivity extends Activity {
     }
 
     private void openRoom(String url, String title) {
-        openPlayback(title,() -> LiveSource.streams(url));
+        if (!isCatalogFavorite(url)) {
+            openPlayback(title, () -> LiveSource.streams(url), false, url);
+            return;
+        }
+        String[] parts = url.split(":", 3);
+        openPlayback(title, () -> {
+            for (SportsCatalog.Event event : SportsCatalog.load(parts[1])) {
+                if (event.id.equals(parts[2])) return event.playback.load();
+            }
+            throw new java.io.IOException("当前来源里找不到这场直播，可能已下播。");
+        }, false, url);
     }
 
     private void rememberListingPosition(Object tag) {
@@ -1296,11 +1331,24 @@ public final class MainActivity extends Activity {
         returnScrollOffset = cardScroll.getScrollY();
     }
 
-    private void openPlayback(String title, SportsCatalog.Playback playback) {
-        openPlayback(title, playback, false);
+    private Button favoriteButton(String key, String title) {
+        Button toggle = styledButton(saved.contains(key) ? "取消收藏" : "收藏");
+        toggle.setOnClickListener(view -> {
+            if (saved.contains(key)) {
+                removeFavorite(key);
+                toggle.setText("收藏");
+            } else {
+                if (!automaticNames.containsKey(key)) automaticNames.put(key, title);
+                save(key, "");
+                toggle.setText("取消收藏");
+            }
+            showPlaybackMenu();
+        });
+        return toggle;
     }
 
-    private void openPlayback(String title, SportsCatalog.Playback playback, boolean preferNetworkSpeed) {
+    private void openPlayback(String title, SportsCatalog.Playback playback, boolean preferNetworkSpeed,
+                              String favoriteKey) {
         watching = true;
         televisionPlayback = preferNetworkSpeed;
         int request = ++roomRequest;
@@ -1311,6 +1359,7 @@ public final class MainActivity extends Activity {
         lineQuality.clear();
         decodedQuality.clear();
         attemptedLines.clear();
+        searchedForStation = false;
         line = 0;
         playbackStage = new FrameLayout(this);
         playbackStage.setBackgroundColor(Color.BLACK);
@@ -1337,7 +1386,7 @@ public final class MainActivity extends Activity {
         if (mobile) dock.addView(horizontalScroller(controls),new LinearLayout.LayoutParams(-1,-2));
         playbackBack = button("返回", this::showHome);
         controls.addView(playbackBack,chipSpace(dp(39)));
-        controls.addView(button("重新检查", () -> openPlayback(title, playback, preferNetworkSpeed)),chipSpace(dp(39)));
+        controls.addView(button("重新检查", () -> openPlayback(title, playback, preferNetworkSpeed, favoriteKey)),chipSpace(dp(39)));
         controls.addView(button("换线路", this::showLineChooser),chipSpace(dp(39)));
         playbackButton = button("暂停", () -> {
             if (player == null) return;
@@ -1347,6 +1396,7 @@ public final class MainActivity extends Activity {
         playbackButton.setVisibility(View.GONE);
         controls.addView(playbackButton,chipSpace(dp(39)));
         controls.addView(button("弹幕", this::showDanmakuSettings),chipSpace(dp(39)));
+        if (!favoriteKey.isEmpty()) controls.addView(favoriteButton(favoriteKey, title),chipSpace(dp(39)));
         FrameLayout stage = playbackStage;
         playerView = new PlayerView(this);
         playerView.setUseController(false);
@@ -1568,13 +1618,17 @@ public final class MainActivity extends Activity {
         }
         HlsSegmentClock segmentClock = segments;
         boolean carrierChannel = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN);
+        boolean cable = televisionPlayback && TelevisionChannels.isCablePlaylist(stream.url);
         ResolvingDataSource.Factory playbackData = new ResolvingDataSource.Factory(() -> {
             DefaultHttpDataSource data = http.createDataSource();
             if (segmentClock != null) data.addTransferListener(segmentClock);
             return data;
         }, request -> {
             if (!carrierChannel && "http".equalsIgnoreCase(request.uri.getScheme())) {
-                throw new java.io.IOException("当前线路不支持 HTTP 视频");
+                if (!cable || !(TelevisionChannels.isCablePlaylist(request.uri.toString())
+                        || TelevisionChannels.isCableSegment(new URL(request.uri.toString())))) {
+                    throw new java.io.IOException("当前线路不支持 HTTP 视频");
+                }
             }
             return request;
         });
@@ -1622,6 +1676,7 @@ public final class MainActivity extends Activity {
                     showLineStatus(index, stream);
                     schedulePlaybackMenuHide();
                 } else if (state == Player.STATE_ENDED) {
+                    if (televisionPlayback && autoFallback && recoverStation(session)) return;
                     showRoomLoading(false);
                     showPlaybackStatus("当前线路已结束。");
                     showPlaybackMenu();
@@ -1650,6 +1705,7 @@ public final class MainActivity extends Activity {
                         }
                         scheduleStallCheck(REPEATED_STALL_MS);
                     }
+                    if (candidate < 0 && autoFallback && recoverStation(session)) return;
                     roomLoading.showHint("线路响应较慢");
                 };
                 handler.postDelayed(checkPlaybackStall, delay);
@@ -1670,6 +1726,7 @@ public final class MainActivity extends Activity {
                     });
                     return;
                 }
+                if (autoFallback && recoverStation(session)) return;
                 showRoomLoading(false);
                 playbackButton.setVisibility(View.GONE);
                 showPlaybackStatus(autoFallback ? "所有线路连接失败，可以重新检查直播状态。" : "当前线路连接失败，可以从列表选择其他线路。");
@@ -1679,6 +1736,66 @@ public final class MainActivity extends Activity {
         player.setMediaItem(media.build());
         player.prepare();
         player.play();
+    }
+
+    private boolean recoverStation(ExoPlayer session) {
+        if (!televisionPlayback || televisionStationIndex < 0 || session != player) return false;
+        if (waitingForRoutes == session) return true;
+        int next = nextPlaybackLine();
+        if (next >= 0) {
+            handler.post(() -> {
+                if (watching && player == session) startLine(next, true);
+            });
+            return true;
+        }
+        if (searchedForStation || televisionStationIndex >= importedStationStart) return false;
+        searchedForStation = true;
+        waitingForRoutes = session;
+        showRoomLoading(true);
+        roomLoading.showHint("正在查找同一频道的新线路");
+        handler.postDelayed(routeTimeout, 15000);
+        refreshTelevision(true);
+        finishRouteSearch(false);
+        return true;
+    }
+
+    // Keep the current station order stable while the two directory refreshes complete.
+    private void finishRouteSearch(boolean finished) {
+        if (waitingForRoutes == null || waitingForRoutes != player || !watching) return;
+        TelevisionChannels.Station station = televisionStations.get(televisionStationIndex);
+        List<TelevisionChannels.Channel> updated = new ArrayList<>();
+        if (televisionStationIndex >= internationalStart) {
+            updated.addAll(internationalUpdates);
+        } else {
+            updated.addAll(publicChannels);
+            updated.addAll(vbskyChannels);
+            updated.addAll(gansuUpdates);
+        }
+        int firstNew = streams.size();
+        for (TelevisionChannels.Station candidate : TelevisionChannels.groupStations(updated)) {
+            if (!candidate.key.equals(station.key)) continue;
+            for (String address : candidate.addresses) {
+                if (station.addresses.add(address)) {
+                    streams.add(new LiveSource.Stream("新线路", address,
+                            androidx.media3.common.MimeTypes.APPLICATION_M3U8, null));
+                }
+            }
+        }
+        if (firstNew == streams.size() && !finished) return;
+        waitingForRoutes = null;
+        handler.removeCallbacks(routeTimeout);
+        if (firstNew < streams.size()) {
+            refreshLineRows();
+            if (lineDialog == null) {
+                startLine(firstNew, true);
+                return;
+            }
+            showPlaybackStatus("已找到新线路，请在列表中选择。");
+        } else {
+            showPlaybackStatus("暂未找到其他线路，可稍后重新检查。");
+        }
+        showRoomLoading(false);
+        showPlaybackMenu();
     }
 
     private int nextPlaybackLine() {
@@ -1727,8 +1844,9 @@ public final class MainActivity extends Activity {
         }
         if (watching && event.getAction() == KeyEvent.ACTION_DOWN
                 && key == KeyEvent.KEYCODE_DPAD_DOWN
-                && playbackDock != null && playbackDock.getVisibility() != View.VISIBLE) {
+                && playbackDock != null && !playbackDock.hasFocus()) {
             showPlaybackMenu();
+            if (!playbackDock.hasFocus()) playbackBack.requestFocusFromTouch();
             return true;
         }
         return super.dispatchKeyEvent(event);
@@ -2021,6 +2139,8 @@ public final class MainActivity extends Activity {
     }
 
     private void releasePlayer() {
+        waitingForRoutes = null;
+        handler.removeCallbacks(routeTimeout);
         handler.removeCallbacks(hidePlaybackMenu);
         cancelPlaybackStallCheck();
         if (roomLoading != null) {
@@ -2046,6 +2166,12 @@ public final class MainActivity extends Activity {
     }
 
     private Button button(String label, Runnable click) {
+        Button button = styledButton(label);
+        button.setOnClickListener(view -> click.run());
+        return button;
+    }
+
+    private Button styledButton(String label) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
@@ -2055,7 +2181,6 @@ public final class MainActivity extends Activity {
         button.setPadding(dp(12), dp(7), dp(12), dp(7));
         button.setTextColor(Color.WHITE);
         button.setBackground(controlBackground());
-        button.setOnClickListener(view -> click.run());
         return button;
     }
 

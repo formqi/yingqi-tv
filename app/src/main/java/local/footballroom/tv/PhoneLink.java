@@ -4,9 +4,26 @@ import fi.iki.elonen.NanoHTTPD;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class PhoneLink extends NanoHTTPD {
     interface Receiver { void save(String url, String name); }
+
+    // Keep the browser preview and the non-JavaScript fallback in sync.
+    private static final String INVISIBLE = "[\\u200B-\\u200F\\u2060\\uFEFF]";
+    private static final String ROOM = "(?:^|[\\s（(【<：])(?:https?://)?(?:www\\.)?"
+            + "((?:11254shop\\.top|hxty4\\.com)/live/[0-9]+)/?(?:%E2%80%8[B-F]|%EF%BB%BF|%20)*"
+            + "(?:[?#][^\\s]*)?(?=$|[\\s）)】>，。！])";
+    private static final Pattern ROOM_PATTERN = Pattern.compile(ROOM, Pattern.CASE_INSENSITIVE);
+
+    static String normalize(String input) {
+        String value = input.replaceAll(INVISIBLE, "").replace('\u00a0', ' ').trim();
+        Matcher room = ROOM_PATTERN.matcher(value);
+        if (!room.find()) return value;
+        String address = "https://" + room.group(1);
+        return room.find() ? "" : address;
+    }
 
     private final String token = "/" + UUID.randomUUID().toString();
     private final Receiver receiver;
@@ -29,7 +46,17 @@ final class PhoneLink extends NanoHTTPD {
             return page(Response.Status.OK, "添加直播链接",
                     "<p>支持部分平台的直播间链接，以及 HTTPS 视频直链（M3U8、FLV、MP4）。其他平台的链接可能无法播放。</p>"
                     + "<form method='post'><label for='link'>直播链接</label>"
-                    + "<input id='link' name='url' type='url' placeholder='https://…' maxlength='2048' required>"
+                    + "<input id='link' name='url' type='text' inputmode='url' autocapitalize='none' autocorrect='off' "
+                    + "spellcheck='false' placeholder='粘贴直播链接' maxlength='2048' required>"
+                    + "<output id='preview' for='link' style='display:block;overflow-wrap:anywhere;margin-bottom:14px'></output>"
+                    + "<script>const link=document.getElementById('link'), preview=document.getElementById('preview');"
+                    + "link.addEventListener('input',function(){"
+                    + "const text=link.value.replace(/" + INVISIBLE + "/g,'').replace(/\\u00a0/g,' ').trim();"
+                    + "const rooms=/" + ROOM.replace("/", "\\/") + "/ig;"
+                    + "const room=rooms.exec(text), many=room && rooms.exec(text);"
+                    + "link.setCustomValidity(many?'请一次只添加一个房间':'');"
+                    + "preview.textContent=many?'请一次只添加一个房间':room?'将保存 https://'+room[1]:text;"
+                    + "});</script>"
                     + "<label for='name'>收藏名称（可选）</label>"
                     + "<input id='name' name='name' type='text' placeholder='留空时自动读取主播名' maxlength='80'>"
                     + "<button type='submit'>保存到电视</button></form>");
@@ -44,7 +71,7 @@ final class PhoneLink extends NanoHTTPD {
             }
             session.parseBody(new HashMap<>());
             List<String> values = session.getParameters().get("url");
-            String url = values != null && values.size() == 1 ? values.get(0).trim() : "";
+            String url = values != null && values.size() == 1 ? normalize(values.get(0)) : "";
             if (!LiveSource.valid(url)) {
                 return page(Response.Status.BAD_REQUEST, "链接格式不支持",
                         "请填写已适配平台的 HTTPS 直播间链接，或者 M3U8、FLV、MP4 视频直链。");

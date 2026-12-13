@@ -27,7 +27,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,14 +53,20 @@ final class LineQuality {
     static List<Integer> preferred(List<LiveSource.Stream> streams, Map<LiveSource.Stream, LineQuality> known) {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < streams.size(); i++) order.add(i);
-        order.sort(Comparator.<Integer>comparingInt(i -> height(streams.get(i), known)).reversed()
-                .thenComparing(i -> !MimeTypes.APPLICATION_M3U8.equals(streams.get(i).mimeType))
-                .thenComparing(i -> known.get(streams.get(i)) == null));
+        Collections.sort(order, (left, right) -> {
+            LiveSource.Stream a = streams.get(left), b = streams.get(right);
+            int quality = Integer.compare(height(b, known), height(a, known));
+            if (quality != 0) return quality;
+            int hls = Boolean.compare(MimeTypes.APPLICATION_M3U8.equals(b.mimeType),
+                    MimeTypes.APPLICATION_M3U8.equals(a.mimeType));
+            return hls != 0 ? hls : Boolean.compare(known.get(a) == null, known.get(b) == null);
+        });
         return order;
     }
 
     static void sortByNetworkSpeed(List<LiveSource.Stream> streams, Map<LiveSource.Stream, Long> speeds) {
-        streams.sort(Comparator.comparingLong((LiveSource.Stream stream) -> speeds.getOrDefault(stream, 0L)).reversed());
+        Collections.sort(streams, (a, b) -> Long.compare(
+                speeds.containsKey(b) ? speeds.get(b) : 0L, speeds.containsKey(a) ? speeds.get(a) : 0L));
     }
 
     private static int height(LiveSource.Stream stream, Map<LiveSource.Stream, LineQuality> known) {
@@ -129,7 +135,7 @@ final class LineQuality {
     static long probeNetworkSpeed(LiveSource.Stream stream) throws IOException {
         final int limit = 128 * 1024;
         final long started = System.nanoTime();
-        boolean carrier = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN);
+        boolean carrier = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN) || TelevisionChannels.isCablePlaylist(stream.url);
         String media = stream.url;
         long offset = 0;
         int length = limit;
@@ -231,6 +237,7 @@ final class LineQuality {
         URL target = new URL(address);
         boolean carrierHttp = carrier && "http".equals(target.getProtocol())
                 && (address.startsWith(TelevisionChannels.CCTV_ORIGIN)
+                || TelevisionChannels.isCablePlaylist(address) || TelevisionChannels.isCableSegment(target)
                 || target.getHost().matches("39\\.135\\.133\\.\\d{1,3}"));
         if ((!carrierHttp && !"https".equals(target.getProtocol())) || target.getUserInfo() != null) throw new IOException();
         HttpURLConnection connection = (HttpURLConnection) target.openConnection();

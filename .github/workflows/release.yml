@@ -40,15 +40,22 @@ jobs:
           mobile="yingqi-android-mobile-$version.apk"
           tv="yingqi-android-tv-$version.apk"
           (cd downloads && sha256sum -c SHA256SUMS)
-          git fetch --depth=1 origin tag "$RELEASE_TAG"
-          git show "refs/tags/$RELEASE_TAG:downloads/SHA256SUMS" | cmp - downloads/SHA256SUMS
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            gh release view "$RELEASE_TAG" >/dev/null
+            notes="$RUNNER_TEMP/release-notes.md"
+            cp docs/release-notes.md "$notes"
+            echo >> "$notes"
+            echo "[本次构建源码]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)" >> "$notes"
+            gh release upload "$RELEASE_TAG" --clobber \
+              "downloads/$mobile" "downloads/$tv" downloads/SHA256SUMS
+            gh release edit "$RELEASE_TAG" --notes-file "$notes"
+          elif [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]] && ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --verify-tag --title "映栖台 $version" --latest \
               --notes-file docs/release-notes.md \
               "downloads/$mobile" "downloads/$tv" downloads/SHA256SUMS
           fi
       - name: Retire the Windows download from 1.0
-        if: env.RELEASE_TAG == 'release-1.1'
+        if: github.ref == 'refs/tags/release-1.1'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

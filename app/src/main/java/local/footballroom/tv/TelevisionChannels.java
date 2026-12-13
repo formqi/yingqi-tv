@@ -73,6 +73,15 @@ final class TelevisionChannels {
         return new ArrayList<>(stations.values());
     }
 
+    static boolean isCablePlaylist(String address) {
+        return address != null && address.matches("http://120\\.76\\.248\\.139/live/bfgd/[0-9]{10}\\.m3u8");
+    }
+
+    static boolean isCableSegment(URL url) {
+        return "httplive.slave.bfgd.com.cn".equalsIgnoreCase(url.getHost())
+                && url.getPort() == 14311 && "/playurl".equals(url.getPath()) && url.getUserInfo() == null;
+    }
+
     static List<Channel> cctv() {
         String[][] channels = {
                 {"CCTV-1 综合","3221226016"},
@@ -92,8 +101,10 @@ final class TelevisionChannels {
         };
         List<Channel> result = new ArrayList<>();
         for (String[] channel : channels) {
-            result.add(new Channel(channel[0], CCTV_ORIGIN + "PLTV/88888888/224/"
-                    + channel[1] + "/index.m3u8"));
+            for (String group : new String[]{"224", "8"}) {
+                result.add(new Channel(channel[0], CCTV_ORIGIN + "PLTV/88888888/" + group
+                        + "/" + channel[1] + "/index.m3u8"));
+            }
         }
         return result;
     }
@@ -218,6 +229,7 @@ final class TelevisionChannels {
     static boolean isMedia(String address) {
         try {
             URI uri = URI.create(address);
+            if (isCablePlaylist(address)) return true;
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return false;
             String path = uri.getPath().toLowerCase(Locale.ROOT);
             return path.endsWith(".m3u8") || path.endsWith(".flv") || path.endsWith(".mp4")

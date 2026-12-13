@@ -57,7 +57,7 @@ final class VbskycnDirectory {
     }
 
     private static void appendMatch(StringBuilder result, String name, String address, JSONArray rules) {
-        if (address.startsWith("http://")) address = "https://" + address.substring(7);
+        if (address.startsWith("http://") && !TelevisionChannels.isCablePlaylist(address)) address = "https://" + address.substring(7);
         if (!TelevisionChannels.isMedia(address)) return;
         URI uri = URI.create(address);
         // Keep only live playlists on the broadcaster's reviewed paths. Ignore tokens and path traversal.

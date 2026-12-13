@@ -11,5 +11,30 @@
         <domain includeSubdomains="false">39.135.133.169</domain>
         <domain includeSubdomains="false">39.135.133.171</domain>
         <domain includeSubdomains="false">39.135.133.177</domain>
+        <domain includeSubdomains="false">120.76.248.139</domain>
+        <domain includeSubdomains="false">39.135.133.132</domain>
+        <domain includeSubdomains="false">39.135.133.133</domain>
+        <domain includeSubdomains="false">39.135.133.136</domain>
+        <domain includeSubdomains="false">39.135.133.138</domain>
+        <domain includeSubdomains="false">39.135.133.139</domain>
+        <domain includeSubdomains="false">39.135.133.150</domain>
+        <domain includeSubdomains="false">39.135.133.156</domain>
+        <domain includeSubdomains="false">39.135.133.157</domain>
+        <domain includeSubdomains="false">39.135.133.160</domain>
+        <domain includeSubdomains="false">39.135.133.161</domain>
+        <domain includeSubdomains="false">39.135.133.163</domain>
+        <domain includeSubdomains="false">39.135.133.166</domain>
+        <domain includeSubdomains="false">39.135.133.168</domain>
+        <domain includeSubdomains="false">39.135.133.170</domain>
+        <domain includeSubdomains="false">39.135.133.172</domain>
+        <domain includeSubdomains="false">39.135.133.174</domain>
+        <domain includeSubdomains="false">39.135.133.175</domain>
+        <domain includeSubdomains="false">39.135.133.176</domain>
+        <domain includeSubdomains="false">39.135.133.178</domain>
+        <domain includeSubdomains="false">39.135.133.179</domain>
+        <domain includeSubdomains="false">39.135.133.181</domain>
+        <domain includeSubdomains="false">39.135.133.182</domain>
+        <domain includeSubdomains="false">39.135.133.183</domain>
+        <domain includeSubdomains="false">httplive.slave.bfgd.com.cn</domain>
     </domain-config>
 </network-security-config>
