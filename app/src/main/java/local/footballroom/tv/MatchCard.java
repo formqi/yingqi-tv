@@ -18,7 +18,7 @@ final class MatchCard extends LinearLayout {
     private static final Pattern TEAMS = Pattern.compile(
             "(?i)(?:\\s+vs\\.?\\s+|\\s*(?:对阵|对战)\\s*|(?<=[一-龥])\\s*vs\\.?\\s*(?=[一-龥]))");
 
-    MatchCard(Context context, List<SportsCatalog.Event> events, PosterCache posters) {
+    MatchCard(Context context, List<SportsCatalog.Event> events, PosterCache posters, boolean followed) {
         super(context);
         SportsCatalog.Event first = events.get(0);
         SportsCatalog.Event score = first;
@@ -41,7 +41,7 @@ final class MatchCard extends LinearLayout {
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
         String league = first.detail.isEmpty() ? first.sport : first.detail;
-        header.addView(compactLabel(context,league,11,ACCENT,true),new LayoutParams(0,-2,1));
+        header.addView(compactLabel(context,followed ? "★ " + league : league,11,ACCENT,true),new LayoutParams(0,-2,1));
         TextView live = compactLabel(context,"直播",10,LIVE,true);
         live.setPadding(dp(7),dp(3),dp(7),dp(3));
         live.setBackground(surface(context,0xff473028,0,7,0));

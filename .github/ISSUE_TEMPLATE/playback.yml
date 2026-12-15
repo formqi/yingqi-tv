@@ -1,0 +1,28 @@
+name: 播放或安装问题
+description: 反馈卡顿、黑屏、闪退或安装失败
+body:
+  - type: markdown
+    attributes:
+      value: 请勿上传带访问令牌的直播链接、备份文件、配对二维码或设备序列号。
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号、安卓版本和映栖台版本
+      placeholder: 电视盒子 / Android 12 / 1.2 电视版
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: 比赛或频道、来源、线路及发生时间
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 操作步骤、实际现象和预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: stats
+    attributes:
+      label: 播放信息（可选）
+      description: 播放时按下键，打开「信息」，记录分辨率、帧率、码率和网速。

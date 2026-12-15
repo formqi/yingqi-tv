@@ -51,12 +51,19 @@ final class LineQuality {
     }
 
     static List<Integer> preferred(List<LiveSource.Stream> streams, Map<LiveSource.Stream, LineQuality> known) {
+        return preferred(streams,known,Collections.emptyMap());
+    }
+
+    static List<Integer> preferred(List<LiveSource.Stream> streams, Map<LiveSource.Stream, LineQuality> known,
+                                   Map<LiveSource.Stream,Integer> ratings) {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < streams.size(); i++) order.add(i);
         Collections.sort(order, (left, right) -> {
             LiveSource.Stream a = streams.get(left), b = streams.get(right);
             int quality = Integer.compare(height(b, known), height(a, known));
             if (quality != 0) return quality;
+            int stability = Integer.compare(ratings.getOrDefault(b,0),ratings.getOrDefault(a,0));
+            if (stability != 0) return stability;
             int hls = Boolean.compare(MimeTypes.APPLICATION_M3U8.equals(b.mimeType),
                     MimeTypes.APPLICATION_M3U8.equals(a.mimeType));
             return hls != 0 ? hls : Boolean.compare(known.get(a) == null, known.get(b) == null);

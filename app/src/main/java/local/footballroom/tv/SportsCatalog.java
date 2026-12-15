@@ -79,6 +79,10 @@ final class SportsCatalog {
     }
 
     static List<Event> load(String source) throws Exception {
+        return load(source, null);
+    }
+
+    static List<Event> load(String source,List<MatchGuide.Fixture> schedule) throws Exception {
         if (EsportsCatalog.handles(source)) return EsportsCatalog.load(source);
         switch (source) {
             case HAIXING:
@@ -86,10 +90,10 @@ final class SportsCatalog {
                 for (LiveSource.Room room : LiveSource.directory()) rooms.add(Event.room(room));
                 return rooms;
             case COFFEE: return coffee();
-            case DAMI: return dami();
+            case DAMI: return dami(schedule);
             case BALL74: return ball74();
             case BALL88: return ball88();
-            case LIVE178: return live178();
+            case LIVE178: return live178(schedule);
             case RAIN: return rain();
             case KQT: return partner(KQT, "https://www.kqt600.com", "https://aapi20.xbncs.com");
             case SOMI: return partner(SOMI, "https://www.smzb138.com", "https://aapinew2.smzb666.com");
@@ -276,7 +280,7 @@ final class SportsCatalog {
         return new ArrayList<>(result.values());
     }
 
-    private static List<Event> dami() throws Exception {
+    private static List<Event> dami(List<MatchGuide.Fixture> schedule) throws Exception {
         Exception failure = null;
         for (String site : new String[]{"https://damizhibo.com","https://oneball.live"}) {
             try {
@@ -290,6 +294,10 @@ final class SportsCatalog {
                 Map<String,Event> result = new LinkedHashMap<>();
                 for (JSONObject row : rows(feed)) {
                     String id = str(row,"nami_id");
+                    String kind = str(row,"match_type","sport","type");
+                    String leagueName = str(row,"league","league_name","competition");
+                    MatchGuide.collect(schedule,sport(kind.isEmpty() && types.containsKey(id) ? types.get(id) : kind,leagueName),
+                            leagueName,str(row,"home_team"),str(row,"away_team"),MatchGuide.chinaTime(str(row,"match_time")));
                     if (rows(row.opt("signals")).isEmpty() || !recentlyStarted(str(row,"match_time"))) continue;
                     String type = str(row, "match_type","sport","type");
                     put(result, event(DAMI, type.isEmpty() ? (types.containsKey(id) ? types.get(id) : "") : type, str(row,"title"),
@@ -330,7 +338,7 @@ final class SportsCatalog {
         return new ArrayList<>(result.values());
     }
 
-    private static List<Event> live178() throws Exception {
+    private static List<Event> live178(List<MatchGuide.Fixture> schedule) throws Exception {
         Exception error = null;
         for (String site : new String[]{"https://olympics.178vj2.com","https://supercopa.178zj9.com"}) {
             try {
@@ -340,6 +348,10 @@ final class SportsCatalog {
                     for (JSONObject row : rows(root.opt(sport))) {
                         String id = str(row,"tournament_id");
                         String type = str(row,"type","tournament_type");
+                        if (!str(row,"match_status_name","status_name").matches(".*(取消|延期|推迟|完场|结束|中断).*")) {
+                            MatchGuide.collect(schedule,sport(sport,""),str(row,"league_name_zh"),str(row,"home_team_zh"),
+                                    str(row,"away_team_zh"),row.optLong("start_time_int") * 1000L);
+                        }
                         if (id.isEmpty() || type.isEmpty() || row.optLong("start_time_int") > System.currentTimeMillis()/1000
                                 || str(row,"match_status_name","status_name").matches(".*(完场|结束|未开赛).*")) continue;
                         put(events, event(LIVE178, sport, "", str(row,"league_name_zh"), str(row,"home_team_zh"),

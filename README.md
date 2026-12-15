@@ -2,22 +2,44 @@
 
 <img src="docs/images/yingqi.png" width="88" alt="映栖台图标">
 
-映栖台是个直播播放器。平时可以从频道里找比赛，也可以把常用的直播链接存到收藏里。
+[![版本](https://img.shields.io/github/v/release/formqi/yingqi-tv?label=Release)](https://github.com/formqi/yingqi-tv/releases/latest)
+[![下载](https://img.shields.io/github/downloads/formqi/yingqi-tv/total?label=Release%20assets)](https://github.com/formqi/yingqi-tv/releases)
+[![Star](https://img.shields.io/github/stars/formqi/yingqi-tv?style=flat)](https://github.com/formqi/yingqi-tv/stargazers)
+
+映栖台用来看足球、篮球和电竞直播，支持安卓电视、盒子和手机。关注球队后，打开首页就能先看到它的比赛。电视直播和 M3U 导入也保留着。
+
+[项目首页](https://formqi.github.io/yingqi-tv/) · [遥控器分步演示](https://formqi.github.io/yingqi-tv/demo.html) · [反馈问题](https://github.com/formqi/yingqi-tv/issues/new/choose)
 
 ## 首页
 
-![映栖台 1.1 安卓电视首页](docs/images/home.jpg)
+![映栖台 1.2 安卓电视首页](docs/images/home.jpg)
 
-## 下载 1.1
+## 下载 1.2
 
 安装文件也可以从 [GitHub Releases](https://github.com/formqi/yingqi-tv/releases/latest) 下载。
 
 | 设备 | 文件 | 怎么用 |
 | --- | --- | --- |
-| 安卓电视、电视盒子 | [电视版 APK](downloads/yingqi-android-tv-1.1.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
-| 安卓手机 | [手机版 APK](downloads/yingqi-android-mobile-1.1.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
+| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.2/yingqi-android-tv-1.2.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
+| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.2/yingqi-android-mobile-1.2.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](downloads/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.2/SHA256SUMS)
+
+下载徽章统计所有 Release 附件，包括校验文件和重复下载。旧版本可在 Releases 中找到。
+
+## 播放时怎么操作
+
+按 ↓ 呼出菜单，选择「换线路」或「信息」。实际播放时，电视硬件视频层在系统截图里呈黑色。
+
+| 线路与画质 | 实时播放信息 |
+| --- | --- |
+| ![换线路](docs/images/lines.jpg) | ![播放信息](docs/images/info.jpg) |
+
+- 「球队关注」支持从赛程选队或输入名称。提醒默认关闭，打开后会根据已获取的赛程提前 5 分钟提醒。后台通知可能因系统限制延迟。
+- 「最近观看」只记录已播出画面的房间和频道，最多 30 条。
+- 「设置」中可以切换暮紫、深海和纯黑主题。扫码遥控有效期 30 分钟，离开应用后断开。扫码备份链接有效期 5 分钟，恢复前在设备上确认。
+- 仅在可信局域网扫码。备份文件包含收藏链接、球队、主题、弹幕及提醒偏好，不含观看历史。请勿公开文件或二维码。
+- 启动时每天最多自动检查一次 GitHub 新版本。确认下载后会校验文件、包名、版本和签名，安装需系统确认。
 
 ## 可以看什么
 

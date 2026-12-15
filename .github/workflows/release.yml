@@ -1,82 +1,27 @@
 name: Publish Android release
-
 on:
   push:
-    tags:
-      - 'release-*'
-    branches: [main]
-    paths:
-      - '.github/workflows/release.yml'
-      - 'docs/release-notes.md'
-      - 'downloads/SHA256SUMS'
-  workflow_dispatch:
-
-concurrency:
-  group: publish-${{ github.ref_type == 'tag' && github.ref_name || 'release-1.1' }}
-
-env:
-  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'release-1.1' }}
-
+    tags: ['release-*']
 permissions:
-  contents: read
-
+  contents: write
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify and publish Android packages
+      - name: Publish a new version without replacing previous downloads
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
-          version="${RELEASE_TAG#release-}"
+          version="${GITHUB_REF_NAME#release-}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
-          mobile="yingqi-android-mobile-$version.apk"
-          tv="yingqi-android-tv-$version.apk"
+          grep -Fq "versionName '$version'" app/build.gradle
+          for device in tv mobile; do
+            grep -Fxq "$(cd downloads && sha256sum "yingqi-android-$device-$version.apk")" downloads/SHA256SUMS
+          done
           (cd downloads && sha256sum -c SHA256SUMS)
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            gh release view "$RELEASE_TAG" >/dev/null
-            notes="$RUNNER_TEMP/release-notes.md"
-            cp docs/release-notes.md "$notes"
-            echo >> "$notes"
-            echo "[本次构建源码]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)" >> "$notes"
-            gh release upload "$RELEASE_TAG" --clobber \
-              "downloads/$mobile" "downloads/$tv" downloads/SHA256SUMS
-            gh release edit "$RELEASE_TAG" --notes-file "$notes"
-          elif [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]] && ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --verify-tag --title "映栖台 $version" --latest \
-              --notes-file docs/release-notes.md \
-              "downloads/$mobile" "downloads/$tv" downloads/SHA256SUMS
-          fi
-      - name: Retire the Windows download from 1.0
-        if: github.ref == 'refs/tags/release-1.1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          old=release-1.0
-          archive=$(mktemp -d)
-          trap 'rm -rf "$archive"' EXIT
-          (cd downloads && sha256sum -c SHA256SUMS-1.0)
-          cp downloads/SHA256SUMS-1.0 "$archive/SHA256SUMS"
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$old" --jq '.assets')
-          digest() {
-            jq -r --arg name "$1" '.[] | select(.name == $name) | .digest' <<< "$assets"
-          }
-          while read -r checksum filename; do
-            [[ "$(digest "$filename")" == "sha256:$checksum" ]]
-          done < "$archive/SHA256SUMS"
-          checksum=$(sha256sum "$archive/SHA256SUMS" | cut -d ' ' -f 1)
-          if [[ "$(digest SHA256SUMS)" != "sha256:$checksum" ]]; then
-            gh release upload "$old" --clobber "$archive/SHA256SUMS"
-          fi
-          gh release edit "$old" --notes-file docs/release-1.0-notes.md
-          if [[ -n "$(digest yingqi-windows-x64-1.0.exe)" ]]; then
-            gh release delete-asset "$old" yingqi-windows-x64-1.0.exe --yes
-          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "映栖台 $version" --latest \
+            --notes-file docs/release-notes.md \
+            "downloads/yingqi-android-mobile-$version.apk" "downloads/yingqi-android-tv-$version.apk" downloads/SHA256SUMS

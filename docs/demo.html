@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>遥控器操作演示 · 映栖台</title>
+<style>
+body{max-width:970px;margin:0 auto;padding:24px;color:#faf6ff;background:#14101b;font:16px/1.6 system-ui}
+a{color:#ddb6ff}h1{font-size:clamp(24px,4vw,38px);margin:18px 0 8px}
+img{width:100%;display:block;border-radius:15px;border:1px solid #493e54}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0}
+button{font:inherit;background:#30233d;color:inherit;padding:8px 15px;border:0;border-radius:12px;cursor:pointer}
+[aria-pressed=true]{background:#dec0ff;color:#281738}button:focus-visible{outline:3px solid white}
+small{color:#c9bace}p{min-height:3em}header{display:flex;justify-content:space-between}
+</style>
+<header><a href="./">← 映栖台</a><span>1.2 · 电视实机演示</span></header>
+<h1>从找比赛到换线路</h1>
+<nav aria-label="选择操作"></nav>
+<img src="images/home.jpg" alt="映栖台首页">
+<p aria-live="polite"></p>
+<small>可用左右键切换步骤。以下画面来自电视实测，硬件视频层在系统截图中呈黑色。线路和频道会随时间及网络变化。</small>
+<script>
+const steps=[
+ ['首页','home','方向键选中比赛，按确认进入直播。多路信号会先列出可选房间。'],
+ ['搜索','search','进入设置，选手机遥控。扫码后在手机上输入 U23，电视会显示匹配的赛事。'],
+ ['换线路','lines','播放时按 ↓ 打开菜单，选择换线路。这里第 3 条是 HLS，第 4 条是同分辨率的 FLV。'],
+ ['播放信息','info','切到第 4 条后，打开信息查看实际渲染帧率、网速和缓冲时长。来源未标注码率时会显示缺失。'],
+ ['换台','channels','进入电视直播，左右键换台。确认键打开分类列表，按左键可切换到分类列。'],
+ ['设置','settings','在首页进入设置，可换主题、扫码备份和检查更新。备份只在可信网络中操作。']
+];
+const nav=document.querySelector('nav'),img=document.querySelector('img');
+let current=0;
+function select(i){
+ current=(i+steps.length)%steps.length;
+ const [title,file,text]=steps[current];
+ img.src='images/'+file+'.jpg';img.alt=title+'实机截图';
+ document.querySelector('p').textContent=text;
+ Array.from(nav.children).forEach((b,j)=>b.setAttribute('aria-pressed',j===current));
+}
+steps.forEach(([name],i)=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>select(i);nav.append(b)});
+document.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();select(current+(e.key==='ArrowLeft'?-1:1));nav.children[current].focus()}});
+select(0);
+</script>
+</html>

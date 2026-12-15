@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>映栖台</title>
+<style>body{margin:6vh auto;padding:16px;max-width:410px;background:#17131e;color:#faf6ff;font:16px system-ui}button,input,a{box-sizing:border-box;display:block;width:100%;border:0;background:#302637;color:inherit;text-align:center;padding:16px 6px;border-radius:14px;font:inherit;margin:6px 0;text-decoration:none}button:active,a,.main{background:#e3bcff;color:#32194a}section{display:flex;gap:9px}p,output{color:#d4bfdc;line-height:1.7}h1{font-size:24px}</style>
+<h1>映栖台</h1>
+<div id="remote" hidden><p>仅控制当前连接的映栖台</p>
+<form id="query"><input id="keyword" placeholder="球队、赛事或主播" maxlength="60"><button class="main">在电视上搜索</button></form>
+<section><button data-c="previous">上一台</button><button data-c="channels">电视频道</button><button data-c="next">下一台</button></section>
+<section><button data-c="prevLine">上一线路</button><button data-c="toggle">播放 / 暂停</button><button data-c="nextLine">下一线路</button></section>
+<section><button data-c="back">返回</button><button data-c="up">↑</button><button data-c="menu">播放菜单</button></section>
+<section><button data-c="left">←</button><button data-c="ok" class="main">确定</button><button data-c="right">→</button></section>
+<button data-c="down">↓</button><button data-c="stop">断开连接</button></div>
+<div id="backup" hidden><p>备份包含收藏链接和偏好，请勿公开分享。恢复会合并收藏和球队，并应用备份中的设置。</p>
+<a download="yingqi.json" href="?file=1">下载本机备份</a><input type="file" id="file" accept=".json,application/json"><button id="restore">发送备份，在设备上确认恢复</button></div>
+<output id="status" role="status"></output>
+<script>
+const $=id=>document.getElementById(id);$('MODE').hidden=false;
+async function send(cmd,arg=''){
+ try{let res=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'cmd='+cmd+'&arg='+encodeURIComponent(arg)});
+ $('status').textContent=res.ok?await res.text():'请求失败，请重新扫码'}
+ catch(e){$('status').textContent='连接已断开，请重新扫码'}
+}
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>send(b.dataset.c));
+$('query').onsubmit=e=>{e.preventDefault();send('search',$('keyword').value)};
+$('restore').onclick=async()=>{let f=$('file').files[0];if(!f||f.size>131072){$('status').textContent='请选择 128 KB 以内的备份';return}send('restore',await f.text())};
+</script></html>

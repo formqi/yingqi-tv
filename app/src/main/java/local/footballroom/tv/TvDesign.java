@@ -8,13 +8,22 @@ import android.text.TextUtils;
 import android.widget.TextView;
 
 final class TvDesign {
-    static final int BG = 0xff18141d;
-    static final int PANEL = 0xff27212f;
-    static final int BORDER = 0xff493e54;
-    static final int TEXT = 0xfffbf4ff;
-    static final int MUTED = 0xffc1b6cd;
-    static final int ACCENT = 0xffe1b8ff;
-    static final int LIVE = 0xffffbc88;
+    static int BG = 0xff18141d;
+    static int PANEL = 0xff27212f;
+    static int BORDER = 0xff493e54;
+    static int TEXT = 0xfffbf4ff;
+    static int MUTED = 0xffc1b6cd;
+    static int ACCENT = 0xffe1b8ff;
+    static int LIVE = 0xffffbc88;
+
+    static int FOCUS=0xff594068, SELECTED=0xff43314f;
+    static void apply(int index) {
+        int[] palette= index==1 ? new int[]{0xff0e1721,0xff182939,0xff375570,0xff99d8ff,0xff28567e,0xff203e56,0xffb5cddd}
+                : index==2 ? new int[]{0xff000000,0xff101010,0xff363636,0xffbeefda,0xff295448,0xff18352b,0xffbababa}
+                : new int[]{0xff18141d,0xff27212f,0xff493e54,0xffe1b8ff,0xff594068,0xff43314f,0xffc1b6cd};
+        BG=palette[0]; PANEL=palette[1]; BORDER=palette[2]; ACCENT=palette[3];
+        FOCUS=palette[4]; SELECTED=palette[5]; MUTED=palette[6];
+    }
 
     static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
@@ -30,8 +39,8 @@ final class TvDesign {
 
     static StateListDrawable selectable(Context context, int corner) {
         StateListDrawable result = new StateListDrawable();
-        result.addState(new int[]{android.R.attr.state_focused},surface(context,0xff594068,ACCENT,corner,2));
-        result.addState(new int[]{android.R.attr.state_selected},surface(context,0xff43314f,0xff826497,corner,1));
+        result.addState(new int[]{android.R.attr.state_focused},surface(context,FOCUS,ACCENT,corner,2));
+        result.addState(new int[]{android.R.attr.state_selected},surface(context,SELECTED,BORDER,corner,1));
         result.addState(new int[]{},surface(context,PANEL,BORDER,corner,1));
         return result;
     }

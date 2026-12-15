@@ -19,6 +19,7 @@ import static local.footballroom.tv.TvDesign.*;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class RoomLoadingView extends LinearLayout {
     static final class LineTransfer implements TransferListener {
+        long bytes() { return received.get(); }
         private final AtomicLong received = new AtomicLong();
 
         @Override public void onTransferInitializing(DataSource source, DataSpec spec, boolean network) {}

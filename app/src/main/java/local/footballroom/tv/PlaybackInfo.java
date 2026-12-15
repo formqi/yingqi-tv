@@ -1,0 +1,50 @@
+package local.footballroom.tv;
+
+import android.app.*;
+import android.os.SystemClock;
+import android.widget.TextView;
+import androidx.media3.common.Format;
+import androidx.media3.exoplayer.ExoPlayer;
+import java.util.Locale;
+
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+final class PlaybackInfo implements Runnable {
+    private final TextView view;
+    private final ExoPlayer player;
+    private final RoomLoadingView.LineTransfer transfer;
+    private long last, bytes;
+    private int frames;
+    private AlertDialog dialog;
+
+    PlaybackInfo(Activity host,ExoPlayer player,RoomLoadingView.LineTransfer transfer) {
+        this.player=player;
+        this.transfer=transfer;
+        view=TvDesign.text(host,"",17,TvDesign.TEXT);
+        int pad=TvDesign.dp(host,24);
+        view.setPadding(pad,pad/2,pad,pad);
+        view.setLineSpacing(pad/3,1);
+        dialog=new AlertDialog.Builder(host).setTitle("播放信息").setView(view).setPositiveButton("关闭",null).show();
+        dialog.setOnDismissListener(d->view.removeCallbacks(this));
+        run();
+    }
+
+    void close() { dialog.dismiss(); }
+
+    @Override public void run() {
+        Format format=player.getVideoFormat();
+        long now=SystemClock.elapsedRealtime(), total=transfer.bytes();
+        long elapsed=now-last;
+        androidx.media3.exoplayer.DecoderCounters counters=player.getVideoDecoderCounters();
+        if(counters!=null) counters.ensureUpdated();
+        int rendered=counters==null?0:counters.renderedOutputBufferCount;
+        String fps=last==0 || counters==null || rendered<frames || elapsed<=0 ? "—" :
+                String.format(Locale.ROOT,"%.1f fps",1000.0*(rendered-frames)/elapsed);
+        String speed=last==0 || elapsed<=0?"—":String.format(Locale.ROOT,"%.0f KB/s",(total-bytes)*1000.0/elapsed/1024);
+        String size=format!=null && format.width>0 && format.height>0 ? format.width+" × "+format.height : "—";
+        String bitrate=format!=null && format.bitrate>0?String.format(Locale.ROOT,"%.2f Mbps",format.bitrate/1e6):"来源未提供";
+        view.setText("分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
+                "\n接收速度    "+speed+"\n已缓冲    "+player.getTotalBufferedDuration()/1000.0+" 秒");
+        last=now; bytes=total; frames=rendered;
+        view.postDelayed(this,1000);
+    }
+}
