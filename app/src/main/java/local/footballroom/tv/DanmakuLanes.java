@@ -30,6 +30,7 @@ final class DanmakuLanes {
     private final PriorityQueue<KqtDanmaku.Message> waiting = new PriorityQueue<>(
             16, Comparator.comparingLong(message -> message.sentAt));
     private final Map<String, Long> seen = new LinkedHashMap<>();
+    private float[] blocked=new float[16];
     private final List<Item> active = new ArrayList<>();
 
     void submit(List<KqtDanmaku.Message> batch, long now) {
@@ -50,33 +51,28 @@ final class DanmakuLanes {
             Item item = active.get(i);
             if ((motionTime - item.started - CROSS_SCREEN_MS) * speed >= item.width) active.remove(i);
         }
-        while (!waiting.isEmpty() && waiting.peek().sentAt <= videoTime) {
-            KqtDanmaku.Message next = waiting.peek();
-            if (videoTime - next.sentAt > MAX_LATE_MS) {
-                waiting.poll();
-                continue;
-            }
-            int lane = firstFreeLane(motionTime, speed, laneCount, gap);
-            if (lane < 0) return;
+        if(waiting.isEmpty()||laneCount<=0||speed<=0)return;
+        if(blocked.length<laneCount)blocked=new float[laneCount];
+        java.util.Arrays.fill(blocked,0,laneCount,0f);
+        for(int i=0;i<active.size();i++){
+            Item item=active.get(i);
+            if(item.lane<laneCount)blocked[item.lane]=Math.max(blocked[item.lane],
+                    item.width+gap-(motionTime-item.started)*speed);
+        }
+        int lane=0;
+        int budget=4;
+        while(!waiting.isEmpty()&&waiting.peek().sentAt<=videoTime && budget>0){
+            KqtDanmaku.Message next=waiting.peek();
+            if(videoTime-next.sentAt>MAX_LATE_MS){waiting.poll();continue;}
+            while(lane<laneCount&&blocked[lane]>0)lane++;
+            if(lane>=laneCount)return;
             waiting.poll();
-            active.add(new Item(next.text, lane, motionTime, measure.width(next.text)));
+            active.add(new Item(next.text,lane++,motionTime,measure.width(next.text)));
+            budget--;
         }
     }
 
-    private int firstFreeLane(long motionTime, float speed, int count, float gap) {
-        for (int lane = 0; lane < count; lane++) {
-            boolean free = true;
-            for (int i = 0; i < active.size(); i++) {
-                Item item = active.get(i);
-                if (item.lane == lane && (motionTime - item.started) * speed < item.width + gap) {
-                    free = false;
-                    break;
-                }
-            }
-            if (free) return lane;
-        }
-        return -1;
-    }
+    void resetMotion(){active.clear();}
 
     void clear() {
         waiting.clear();

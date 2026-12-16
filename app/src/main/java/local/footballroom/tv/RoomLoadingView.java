@@ -46,7 +46,7 @@ final class RoomLoadingView extends LinearLayout {
         ProgressBar spinner = new ProgressBar(context);
         spinner.setIndeterminate(true);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
-        spinner.setContentDescription("正在加载直播");
+        spinner.setContentDescription("正在加载视频");
         addView(spinner,new LayoutParams(dp(context,34),dp(context,34)));
         speed = text(context,"— KB/s",14,TEXT);
         speed.setTypeface(Typeface.MONOSPACE);

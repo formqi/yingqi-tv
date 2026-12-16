@@ -44,6 +44,12 @@ final class DanmakuView extends View {
     void updateTime(long value) {
         long now = SystemClock.uptimeMillis();
         updateMotion(now);
+        if(running&&value!=DanmakuTimeline.UNKNOWN){
+            long predicted=videoTime+now-videoSampleAt;
+            long drift=value-predicted;
+            if(Math.abs(drift)>4500) lanes.resetMotion();
+            else if(Math.abs(drift)<350)value=predicted+drift/3;
+        }
         videoTime = value;
         videoSampleAt = now;
         running = value != DanmakuTimeline.UNKNOWN;

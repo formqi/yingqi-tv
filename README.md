@@ -6,7 +6,7 @@
 [![下载](https://img.shields.io/github/downloads/formqi/yingqi-tv/total?label=Release%20assets)](https://github.com/formqi/yingqi-tv/releases)
 [![Star](https://img.shields.io/github/stars/formqi/yingqi-tv?style=flat)](https://github.com/formqi/yingqi-tv/stargazers)
 
-映栖台用来看足球、篮球和电竞直播，支持安卓电视、盒子和手机。关注球队后，打开首页就能先看到它的比赛。电视直播和 M3U 导入也保留着。
+映栖台用来看足球、篮球和电竞直播，支持安卓电视、盒子和手机。关注球队后，打开首页就能先看到它的比赛。也可以看电视直播、导入 M3U 频道列表，或在「影视」里搜片、追剧。
 
 [项目首页](https://formqi.github.io/yingqi-tv/) · [遥控器分步演示](https://formqi.github.io/yingqi-tv/demo.html) · [反馈问题](https://github.com/formqi/yingqi-tv/issues/new/choose)
 
@@ -14,20 +14,28 @@
 
 ![映栖台 1.2 安卓电视首页](docs/images/home.jpg)
 
-## 下载 1.2
+## 下载 1.3
 
 安装文件也可以从 [GitHub Releases](https://github.com/formqi/yingqi-tv/releases/latest) 下载。
 
 | 设备 | 文件 | 怎么用 |
 | --- | --- | --- |
-| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.2/yingqi-android-tv-1.2.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
-| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.2/yingqi-android-mobile-1.2.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
+| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.3/yingqi-android-tv-1.3.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
+| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.3/yingqi-android-mobile-1.3.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.2/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.3/SHA256SUMS)
 
 下载徽章统计所有 Release 附件，包括校验文件和重复下载。旧版本可在 Releases 中找到。
 
-## 播放时怎么操作
+## 1.3 新功能
+
+- 体育首页可以看七天赛程，按项目或关注的球队筛选。选中一场比赛即可关注其中一队。
+- 「影视」支持按年份、地区、类型和评分筛选。没看完的影片会留在「继续观看」里。
+- 打开「选集」时，焦点默认落在下一集。按下键回到当前集，按左右键从列表直接回到切集按钮。
+
+[影视操作说明](docs/vod.md) · [本次更新](docs/release-notes.md)
+
+## 直播时怎么操作
 
 按 ↓ 呼出菜单，选择「换线路」或「信息」。实际播放时，电视硬件视频层在系统截图里呈黑色。
 
@@ -44,7 +52,7 @@
 ## 可以看什么
 
 - **安卓**目前有足球、篮球和电竞。可以按赛事或信号源筛选，打开直播后可以切换线路、收藏房间。支持的房间会显示弹幕，可以统一设置开关、颜色和范围。
-- **电视直播**自带默认频道列表。观看时按确认键呼出频道列表，可按央视、卫视、地方台和国际频道筛选，左右键在所选分类里换台。打开栏目时，距上次成功同步满 6 小时会在后台检查更新，也可以点「刷新」。同步失败时保留已有列表。同一频道的多条线路会合并并优先播放响应较快的线路。自动播放时，内置线路失效会触发切换，所有线路都失败后会刷新目录，查找同一频道的新地址。[IPTV-org](https://github.com/iptv-org/iptv) · [vbskycn/iptv](https://github.com/vbskycn/iptv) · [akiralereal/iptv](https://github.com/akiralereal/iptv)
+- **电视直播**自带默认频道列表。观看时按确认键呼出频道列表，可按央视、卫视、地方台和国际频道筛选，左右键在所选分类里换台。打开栏目时，距上次成功同步满 6 小时会在后台检查更新，也可以点「刷新」。同步失败时保留已有列表。同一频道的多条线路会合并并优先播放响应较快的线路。自动播放时，内置线路失效会触发切换，所有线路都失败后会刷新目录，查找同一频道的新地址。
 - **央视**使用中国移动 IPTV 的直播线路，在映栖内播放。线路可用性随网络和运营商变化。
 - **导入频道**支持 UTF-8 M3U 文件或 HTTPS 频道列表。
 - 电视上选「添加直播链接」会显示二维码。手机和电视连同一个局域网，用手机扫码填链接和收藏名称，提交前可以预览识别出的房间地址。手机版直接粘贴链接。
@@ -70,7 +78,7 @@
 
 ## 免责声明
 
-映栖台整理第三方公开提供的直播入口，节目由对应平台或权利人提供。本项目不提供直播节目托管、转播授权或付费内容访问权限。请只使用你有权访问的直播链接，并遵守相关法律和来源平台的规则。
+映栖台整理第三方公开提供的直播和点播入口，节目由对应平台或权利人提供。本项目不提供直播节目托管、转播授权或付费内容访问权限。请只播放你有权观看的内容，并遵守相关法律和来源平台的规则。
 
 节目内容、广告、准确性和服务可用性由来源决定。直播里出现的广告、收款码或投注信息与本项目无关。如你是权利人，并认为项目展示的入口涉及你的权利，可通过 Issues 联系，附上具体链接和权利说明，以便核查处理。
 

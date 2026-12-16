@@ -48,7 +48,15 @@ final class SportsCatalog {
         final String source, sport, title, detail, id, group;
         final String favoriteUrl;
         final Playback playback;
+        long kickoff;
+        String phase="";
         String cover = "", homeScore = "", awayScore = "", competition;
+
+        void timing(JSONObject row,long start){
+            kickoff=start;
+            phase=str(row,"match_status_name","status_name","match_time_str","period_name");
+            if(phase.length()>24)phase="";
+        }
 
         Event presentation(String image, String home, String away) {
             cover = image;
@@ -93,7 +101,7 @@ final class SportsCatalog {
             case DAMI: return dami(schedule);
             case BALL74: return ball74();
             case BALL88: return ball88();
-            case LIVE178: return live178(schedule);
+            case LIVE178: return live178(schedule,null);
             case RAIN: return rain();
             case KQT: return partner(KQT, "https://www.kqt600.com", "https://aapi20.xbncs.com");
             case SOMI: return partner(SOMI, "https://www.smzb138.com", "https://aapinew2.smzb666.com");
@@ -276,6 +284,8 @@ final class SportsCatalog {
                 }
                 return streams;
             }), absolute(COFFEE_ORIGIN, str(row,"screenshot","cover_image")), str(row,"home_score"), str(row,"away_score"));
+            Event item=result.get(room);
+            if(item!=null)item.timing(match,match.optLong("start_time_int")*1000L);
         }
         return new ArrayList<>(result.values());
     }
@@ -311,6 +321,8 @@ final class SportsCatalog {
                         }
                         return streams;
                     }));
+                    Event item=result.get(id);
+                    if(item!=null)item.timing(row,MatchGuide.chinaTime(str(row,"match_time")));
                 }
                 return new ArrayList<>(result.values());
             } catch (Exception ex) { failure = ex; }
@@ -338,7 +350,11 @@ final class SportsCatalog {
         return new ArrayList<>(result.values());
     }
 
-    private static List<Event> live178(List<MatchGuide.Fixture> schedule) throws Exception {
+    static List<Event> scoreboard(Event current)throws Exception{
+        return LIVE178.equals(current.source)?live178(null,current.id):load(current.source);
+    }
+
+    private static List<Event> live178(List<MatchGuide.Fixture> schedule,String observed) throws Exception {
         Exception error = null;
         for (String site : new String[]{"https://olympics.178vj2.com","https://supercopa.178zj9.com"}) {
             try {
@@ -352,8 +368,9 @@ final class SportsCatalog {
                             MatchGuide.collect(schedule,sport(sport,""),str(row,"league_name_zh"),str(row,"home_team_zh"),
                                     str(row,"away_team_zh"),row.optLong("start_time_int") * 1000L);
                         }
+                        if(observed!=null && !observed.equals(type+"/"+id))continue;
                         if (id.isEmpty() || type.isEmpty() || row.optLong("start_time_int") > System.currentTimeMillis()/1000
-                                || str(row,"match_status_name","status_name").matches(".*(完场|结束|未开赛).*")) continue;
+                                || (observed==null && str(row,"match_status_name","status_name").matches(".*(完场|结束|已完赛|未开赛).*"))) continue;
                         put(events, event(LIVE178, sport, "", str(row,"league_name_zh"), str(row,"home_team_zh"),
                                 str(row,"away_team_zh"), type + "/" + id, () -> {
                             JSONObject anchors = child(get(site + "/api/get_public_anchor?tournament_id=" + Uri.encode(id)
@@ -376,6 +393,8 @@ final class SportsCatalog {
                             }
                             return streams;
                         }), absolute(site, str(row,"cover")), str(row,"home_score"), str(row,"away_score"));
+                        Event item=events.get(type+"/"+id);
+                        if(item!=null)item.timing(row,row.optLong("start_time_int")*1000L);
                     }
                 }
                 return new ArrayList<>(events.values());

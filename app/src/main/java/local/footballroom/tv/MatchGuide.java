@@ -55,6 +55,17 @@ final class MatchGuide {
         return false;
     }
 
+    static List<Fixture> schedule(List<Fixture> fixtures,String sport,boolean mine,Collection<String> teams,long now) {
+        List<Fixture> result=new ArrayList<>();
+        for (Fixture game:fixtures) {
+            if (game.start<=now || game.start-now>7L*86400000L) continue;
+            if (!sport.equals("全部")&&!sport.equals(game.sport)) continue;
+            if (!mine||follows(teams,game.title)) result.add(game);
+        }
+        Collections.sort(result,(a,b)->Long.compare(a.start,b.start));
+        return result;
+    }
+
     interface Deliver { boolean show(Fixture fixture); }
 
     // Retain only delivered keys that still have a future kickoff. Failed delivery can be

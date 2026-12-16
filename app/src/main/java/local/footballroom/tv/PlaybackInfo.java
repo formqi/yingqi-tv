@@ -14,7 +14,7 @@ final class PlaybackInfo implements Runnable {
     private final RoomLoadingView.LineTransfer transfer;
     private long last, bytes;
     private int frames;
-    private AlertDialog dialog;
+    private YingqiDialog dialog;
 
     PlaybackInfo(Activity host,ExoPlayer player,RoomLoadingView.LineTransfer transfer) {
         this.player=player;
@@ -23,7 +23,7 @@ final class PlaybackInfo implements Runnable {
         int pad=TvDesign.dp(host,24);
         view.setPadding(pad,pad/2,pad,pad);
         view.setLineSpacing(pad/3,1);
-        dialog=new AlertDialog.Builder(host).setTitle("播放信息").setView(view).setPositiveButton("关闭",null).show();
+        dialog=new YingqiDialog.Builder(host).setTitle("播放信息").setView(view).setPositiveButton("关闭",null).show();
         dialog.setOnDismissListener(d->view.removeCallbacks(this));
         run();
     }

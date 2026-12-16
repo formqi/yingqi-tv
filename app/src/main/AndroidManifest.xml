@@ -12,8 +12,9 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_files"/>
         </provider>
+        <activity android:name=".VodActivity" android:exported="false" android:screenOrientation="landscape"/>
         <receiver android:name=".KickoffReminder" android:exported="false"/>
-        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">
+        <activity android:name=".MainActivity" android:theme="@style/YingqiLaunch" android:exported="true" android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

@@ -18,6 +18,13 @@ final class AppUpdates {
     private final boolean mobile;
     private final SharedPreferences prefs;
     private boolean busy;
+    private volatile boolean cancelled;
+    private YingqiDialog progress;
+    private android.widget.ProgressBar bar;
+    static String releaseVersion(String tag){
+        String version=tag.replaceFirst("^(release-|v)","");
+        return version.matches("[0-9]{1,6}([.][0-9]{1,6}){1,2}")?version:"";
+    }
     private static final String REPO = "formqi/yingqi-tv";
 
     AppUpdates(Activity host,Executor io,boolean mobile) {
@@ -71,8 +78,8 @@ final class AppUpdates {
                 fetch("https://api.github.com/repos/"+REPO+"/releases/latest",body,1048576);
                 JSONObject release=new JSONObject(body.toString("UTF-8"));
                 String tag=release.getString("tag_name");
-                if(!tag.matches("release-[0-9.]+")) throw new IOException();
-                String v=tag.substring(8);
+                String v=releaseVersion(tag);
+                if(v.isEmpty())throw new IOException();
                 String file="yingqi-android-"+(mobile?"mobile":"tv")+"-"+v+".apk";
                 String url="https://github.com/"+REPO+"/releases/download/"+tag+"/"+file;
                 JSONArray assets=release.getJSONArray("assets");
@@ -82,14 +89,16 @@ final class AppUpdates {
                     if(url.equals(asset.optString("browser_download_url"))) digest=asset.optString("digest");
                 }
                 String hash=digest;
+                String notes=release.optString("body").trim();
+                String summary=notes.substring(0,Math.min(300,notes.length()));
                 host.runOnUiThread(() -> {
                     busy=false;
                     if(!active()) return;
                     prefs.edit().putLong("lastCheck",System.currentTimeMillis()).apply();
                     if(!newer(v,version())) { if(manual) message("当前版本 "+version()+"，暂无更新"); return; }
                     if(!hash.matches("sha256:[a-f0-9]{64}")) { if(manual)message("缺少对应安装包或校验值"); return; }
-                    new AlertDialog.Builder(host).setTitle("映栖台 "+v+" 可更新")
-                            .setMessage("从 GitHub 下载"+(mobile?"手机":"电视")+"版，校验成功后由系统确认安装。")
+                    new YingqiDialog.Builder(host).setTitle("映栖台 "+v+" 可更新")
+                            .setMessage((summary.isEmpty()?"":summary+"\n\n")+"从 GitHub 下载"+(mobile?"手机":"电视")+"版，校验成功后由系统确认安装。")
                             .setNegativeButton("稍后",null).setPositiveButton("下载更新",(d,w)->download(url,hash,v)).show();
                 });
             } catch(Exception e) { host.runOnUiThread(()-> { busy=false; if(manual)message("检查失败，请稍后重试"); }); }
@@ -98,7 +107,12 @@ final class AppUpdates {
 
     private void download(String url,String hash,String version) {
         busy=true;
-        message("正在下载 "+version+"，请保持应用在前台");
+        cancelled=false;
+        bar=new android.widget.ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        progress=new YingqiDialog.Builder(host).setTitle("下载映栖台 "+version).setView(bar)
+                .setNegativeButton("取消下载",(d,i)->cancelled=true).show();
+        progress.setOnCancelListener(d->cancelled=true);
         io.execute(()->{
             File dir=new File(host.getCacheDir(),"updates");
             File apk=new File(dir,"yingqi.apk");
@@ -106,7 +120,19 @@ final class AppUpdates {
                 if(!dir.isDirectory() && !dir.mkdirs()) throw new IOException();
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");
                 try(OutputStream out=new java.security.DigestOutputStream(new FileOutputStream(apk),digest)) {
-                    fetch(url,out,100*1024*1024);
+                    fetch(url,new FilterOutputStream(out){
+                        long bytes,reported;
+                        public void write(byte[] data,int off,int n)throws IOException{
+                            if(cancelled||host.isDestroyed())throw new InterruptedIOException();
+                            out.write(data,off,n);
+                            bytes+=n;
+                            if(bytes-reported>=262144){
+                                reported=bytes;
+                                String title=String.format(Locale.CHINA,"下载映栖台 %s · %.1f MB",version,bytes/1048576.0);
+                                host.runOnUiThread(()->{if(progress!=null&&progress.isShowing())progress.setTitle(title);});
+                            }
+                        }
+                    },100*1024*1024);
                 }
                 StringBuilder actual=new StringBuilder("sha256:");
                 for(byte b:digest.digest()) actual.append(String.format(Locale.ROOT,"%02x",b&255));
@@ -119,7 +145,8 @@ final class AppUpdates {
                         || !Arrays.equals(installed.signatures,update.signatures)) throw new IOException();
                 host.runOnUiThread(()->{
                     busy=false;
-                    if(!active()) return;
+                    if(progress!=null)progress.dismiss();
+                    if(cancelled||host.isDestroyed()||host.isFinishing())return;
                     try {
                         host.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(
                                 FileProvider.getUriForFile(host,host.getPackageName()+".updates",apk),
@@ -128,7 +155,7 @@ final class AppUpdates {
                 });
             } catch(Exception e) {
                 apk.delete();
-                host.runOnUiThread(()->{ busy=false; message("下载或校验失败，已停止安装"); });
+                host.runOnUiThread(()->{ busy=false; if(progress!=null)progress.dismiss(); if(!cancelled&&!host.isDestroyed())message("下载或校验失败，已停止安装"); });
             }
         });
     }

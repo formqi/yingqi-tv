@@ -1,7 +1,6 @@
 package local.footballroom.tv;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -135,7 +134,7 @@ public final class MainActivity extends Activity {
     private final Map<LiveSource.Stream, LineQuality> lineQuality = new LinkedHashMap<>();
     private final Map<LiveSource.Stream, LineQuality> decodedQuality = new LinkedHashMap<>();
     private final LinkedHashSet<Integer> attemptedLines = new LinkedHashSet<>();
-    private AlertDialog lineDialog;
+    private YingqiDialog lineDialog;
     private ArrayAdapter<String> lineAdapter;
     private Future<?> lineDetails;
     private Future<?> roomLoad;
@@ -155,7 +154,8 @@ public final class MainActivity extends Activity {
     private RoomDanmaku roomDanmaku;
     private boolean danmakuEnabled;
     private int danmakuColor, danmakuArea;
-    private int roomRequest, line;
+    private volatile int roomRequest;
+    private int line;
     private boolean watching;
     private boolean televisionPlayback;
     private boolean searchedForStation;
@@ -165,6 +165,32 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        LinearLayout splash=column();
+        splash.setGravity(Gravity.CENTER);
+        splash.setBackgroundColor(0xff18141d);
+        ImageView icon=new ImageView(this);
+        icon.setImageResource(R.drawable.yingqi_mark);
+        splash.addView(icon,dp(76),dp(76));
+        TextView brand=text(getString(R.string.app_name),24,0xffeddcff);
+        brand.setPadding(0,dp(12),0,0);
+        brand.setGravity(Gravity.CENTER);
+        splash.addView(brand,LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT);
+        setContentView(splash);
+        icon.animate().alpha(0.7f).setDuration(520).start();
+        splash.postOnAnimation(()->handler.post(()->{
+            if (!isFinishing()&&!isDestroyed()) initializeHome();
+        }));
+    }
+
+    private boolean tvLoaded;
+    private void prepareTelevision(){
+        if (tvLoaded) return;
+        loadTelevisionChannels(getPreferences(MODE_PRIVATE));
+        loadPublicChannels(getPreferences(MODE_PRIVATE));
+        tvLoaded=true;
+    }
+
+    private void initializeHome() {
         mobile = getResources().getBoolean(R.bool.mobile_app);
         try {
             TlsSupport.installForLegacyAndroid(this);
@@ -191,13 +217,16 @@ public final class MainActivity extends Activity {
         handler.postDelayed(()->{ if(foreground && !watching) updates.check(false); },5000);
         recent = new MatchGuide.Recent(guidePrefs().getString("recent","[]"));
         teams.addAll(guidePrefs().getStringSet("teams",Collections.emptySet()));
-        loadTelevisionChannels(preferences);
-        loadPublicChannels(preferences);
+
         danmakuEnabled = preferences.getBoolean("danmakuEnabled",true);
         danmakuColor = readOption(preferences,"danmakuColor",DANMAKU_COLORS.length);
         danmakuArea = readOption(preferences,"danmakuArea",DANMAKU_AREAS.length);
-        showHome();
         refresh();
+        showHome();
+        android.os.Looper.myQueue().addIdleHandler(()->{
+            if (!isDestroyed()) prepareTelevision();
+            return false;
+        });
     }
 
     private final LinkedHashSet<String> teams = new LinkedHashSet<>();
@@ -218,11 +247,17 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        if(watching&&scoreCard!=null)handler.postDelayed(updateScore,90000);
+        if (dirtyFeeds && page!=null) renderIfLive();
+        checkRefresh();
         syncReminders();
     }
 
     @Override protected void onPause() {
         foreground = false;
+        handler.removeCallbacks(refreshTick);
+        handler.removeCallbacks(renderCatalog);
+        handler.removeCallbacks(updateScore);
         cancelWarm();
         syncReminders();
         super.onPause();
@@ -231,6 +266,75 @@ public final class MainActivity extends Activity {
     private boolean followed(List<SportsCatalog.Event> group) {
         for (SportsCatalog.Event item : group) if (MatchGuide.follows(teams,item.title)) return true;
         return false;
+    }
+
+    private View sportsRow;
+    private Button followedButton;
+    private boolean onlyFollowed,dirtyFeeds;
+    private long lastRefresh;
+    private String updatedAt="";
+    private final Map<String,Long> feedMs=new LinkedHashMap<>();
+    private final Runnable refreshTick=this::checkRefresh;
+
+    private void checkRefresh() {
+        handler.removeCallbacks(refreshTick);
+        if (!foreground || page==null || isDestroyed()) return;
+        int minutes=guidePrefs().getInt("refreshMinutes",5);
+        if (minutes<=0) return;
+        long delay=minutes*60000L-(SystemClock.elapsedRealtime()-lastRefresh);
+        if (delay<=0 && !watching && !showSaved && !showTelevision && loading.isEmpty()) {
+            refresh();
+            return;
+        }
+        handler.postDelayed(refreshTick,delay<=0?15000:delay);
+    }
+
+    private void setRefreshInterval() {
+        int[] minutes={0,2,5,10,15};
+        new YingqiDialog.Builder(this).setTitle("体育首页自动刷新")
+                .setItems(new String[]{"仅手动刷新","每 2 分钟","每 5 分钟","每 10 分钟","每 15 分钟"},(d,i)->{
+                    guidePrefs().edit().putInt("refreshMinutes",minutes[i]).apply();
+                    checkRefresh();
+                }).show();
+    }
+
+    private void resetFilters() {
+        sport="全部";
+        source=SportsCatalog.ALL;
+        competition=Competition.ALL;
+        query="";
+        onlyFollowed=false;
+        resetListing();
+    }
+
+    private void schedule(String kind,boolean mine) {
+        List<MatchGuide.Fixture> games=MatchGuide.schedule(KickoffReminder.all(this),kind,mine,teams,System.currentTimeMillis());
+        List<String> labels=new ArrayList<>();
+        labels.add("项目  ·  "+kind+"     切换");
+        labels.add(mine?"仅看关注  ·  已开启":"仅看关注  ·  已关闭");
+        for (MatchGuide.Fixture game:games)
+            labels.add((MatchGuide.follows(teams,game.title)?"★  ":"")+game.description());
+        if (games.isEmpty()) labels.add("暂无已公布场次，返回首页刷新");
+        new YingqiDialog.Builder(this).setTitle("七天赛程 · 本地时间 · "+games.size()+" 场")
+                .setItems(labels.toArray(new String[0]),(d,i)->{
+                    if (i==0) {
+                        String[] kinds={"全部","足球","篮球"};
+                        new YingqiDialog.Builder(this).setTitle("选择项目").setItems(kinds,(dialog,n)->schedule(kinds[n],mine)).show();
+                    } else if (i==1) schedule(kind,!mine);
+                    else if (!games.isEmpty()) {
+                        MatchGuide.Fixture game=games.get(i-2);
+                        String[] sides={game.home.trim(),game.away.trim()};
+                        String[] actions=new String[3];
+                        for (int n=0;n<2;n++) actions[n]=(teams.contains(sides[n])?"取消关注  ":"关注  ")+sides[n];
+                        actions[2]="开赛提醒设置";
+                        new YingqiDialog.Builder(this).setTitle(game.description()).setItems(actions,(dialog,n)->{
+                            if (n==2) { editTeams(); return; }
+                            if (!teams.remove(sides[n])) teams.add(sides[n]);
+                            persistTeams();
+                            schedule(kind,mine);
+                        }).setNegativeButton("返回",(dialog,n)->schedule(kind,mine)).show();
+                    }
+                }).setNegativeButton("关闭",null).show();
     }
 
     private void editTeams() {
@@ -243,7 +347,7 @@ public final class MainActivity extends Activity {
         List<String> names = new ArrayList<>(teams);
         Collections.sort(names);
         for (String name : names) labels.add("★  " + name + "     取消关注");
-        new AlertDialog.Builder(this).setTitle("球队关注").setItems(labels.toArray(new String[0]),(dialog,index) -> {
+        new YingqiDialog.Builder(this).setTitle("球队关注").setItems(labels.toArray(new String[0]),(dialog,index) -> {
             if (index == 0) chooseTeam();
             else if (index == 1) {
                 guidePrefs().edit().putBoolean("enabled",!enabled).apply();
@@ -255,7 +359,7 @@ public final class MainActivity extends Activity {
             } else if (index == 2) {
                 List<String> descriptions = new ArrayList<>();
                 for (MatchGuide.Fixture f : upcoming) descriptions.add(f.description());
-                AlertDialog.Builder view = new AlertDialog.Builder(this).setTitle("关注的赛程 · 本地时间");
+                YingqiDialog.Builder view = new YingqiDialog.Builder(this).setTitle("关注的赛程 · 本地时间");
                 if (descriptions.isEmpty()) view.setMessage("暂无匹配赛程。关注球队后，在首页刷新获取未来七天内的已公布场次。");
                 else view.setItems(descriptions.toArray(new String[0]),null);
                 view.setPositiveButton("返回",(d,w) -> editTeams()).show();
@@ -267,10 +371,15 @@ public final class MainActivity extends Activity {
     }
 
     private void saveTeams() {
+        persistTeams();
+        editTeams();
+    }
+
+    private void persistTeams() {
+        if (teams.isEmpty()) onlyFollowed=false;
         guidePrefs().edit().putStringSet("teams",new LinkedHashSet<>(teams)).apply();
         syncReminders();
         resetListing();
-        editTeams();
     }
 
     private void chooseTeam() {
@@ -292,7 +401,7 @@ public final class MainActivity extends Activity {
             if (!name.trim().isEmpty() && !MatchGuide.follows(teams,name)) labels.add(name);
         }
         if (labels.size()==1) { addTeam(); return; }
-        new AlertDialog.Builder(this).setTitle("从直播和赛程中选队")
+        new YingqiDialog.Builder(this).setTitle("从直播和赛程中选队")
                 .setItems(labels.toArray(new String[0]),(d,index) -> {
                     if (index == 0) addTeam();
                     else { teams.add(labels.get(index)); saveTeams(); }
@@ -313,9 +422,9 @@ public final class MainActivity extends Activity {
         LinearLayout field = column();
         field.setPadding(dp(22),0,dp(22),0);
         field.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("关注后，相关比赛会置顶")
+        YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("关注后，相关比赛会置顶")
                 .setView(field).setPositiveButton("关注",null).setNegativeButton("取消",null).show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dialog.getButton(YingqiDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String name = input.getText().toString().trim();
             String key = MatchGuide.normalize(name);
             if (key.isEmpty()) { input.setError("请输入球队名"); return; }
@@ -330,7 +439,7 @@ public final class MainActivity extends Activity {
 
     private void showRecent() {
         List<String> keys = new ArrayList<>(recent.items.keySet());
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("最近观看").setNegativeButton("关闭",null);
+        YingqiDialog.Builder dialog = new YingqiDialog.Builder(this).setTitle("最近观看").setNegativeButton("关闭",null);
         if (keys.isEmpty()) dialog.setMessage("成功播放后，最近的 30 条记录会保存在本机。");
         else {
             List<String> labels = new ArrayList<>();
@@ -351,7 +460,7 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this,"频道已不在列表中",Toast.LENGTH_SHORT).show();
                 } else if (isCatalogFavorite(key) || LiveSource.valid(key)) openRoom(key,recent.items.get(key));
             });
-            dialog.setNeutralButton("清空记录",(d,w) -> new AlertDialog.Builder(this)
+            dialog.setNeutralButton("清空记录",(d,w) -> new YingqiDialog.Builder(this)
                     .setMessage("清空本机观看记录？收藏会保留。").setNegativeButton("取消",null)
                     .setPositiveButton("清空",(confirm,which) -> {
                         recent.items.clear();
@@ -362,6 +471,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showHome() {
+        handler.removeCallbacks(updateScore);
+        scoreEvent=null;scoreCard=null;
         watching = false;
         if (televisionStationIndex >= 0 && !includesTelevisionGroup(TV_GROUPS[televisionGroup(televisionStationIndex)])) {
             televisionFilter = televisionStationIndex >= importedStationStart
@@ -380,7 +491,7 @@ public final class MainActivity extends Activity {
         page.setPadding(dp(margin),dp(10),dp(mobile ? 12 : CONTENT_RIGHT),dp(7));
         setContentView(page);
         LinearLayout nav = homeNavigation();
-        page.addView(mobile || getResources().getConfiguration().screenWidthDp < 960 ? horizontalScroller(nav) : nav,new LinearLayout.LayoutParams(-1,dp(53)));
+        page.addView(horizontalScroller(nav),new LinearLayout.LayoutParams(-1,dp(53)));
         page.addView(divider());
 
         LinearLayout header = mobile ? column() : row();
@@ -444,8 +555,15 @@ public final class MainActivity extends Activity {
         }
         competitionButton = button("赛事筛选",this::selectCompetition);
         sportsFilters.addView(competitionButton,chipSpace(dp(39)));
-        if (mobile) page.addView(horizontalScroller(sportsFilters),new LinearLayout.LayoutParams(-1,dp(44)));
-        else page.addView(sportsFilters);
+        followedButton=button("只看关注",()->{
+            if (teams.isEmpty()) { editTeams(); return; }
+            onlyFollowed=!onlyFollowed;
+            resetListing();
+        });
+        sportsFilters.addView(followedButton,chipSpace(dp(39)));
+        sportsFilters.addView(button("七天赛程",()->schedule(sport.equals("电竞")?"全部":sport,onlyFollowed)),chipSpace(dp(39)));
+        sportsRow=horizontalScroller(sportsFilters);
+        page.addView(sportsRow,new LinearLayout.LayoutParams(-1,dp(44)));
         sourceScroll = new HorizontalScrollView(this);
         sourceScroll.setHorizontalScrollBarEnabled(false);
         sourceFilters = row();
@@ -501,6 +619,7 @@ public final class MainActivity extends Activity {
         savedNavigation = button("收藏",() -> { showTelevision = false; showSaved = true; resetListing(); });
         navigation.addView(liveNavigation,chipSpace(dp(37)));
         navigation.addView(televisionNavigation,chipSpace(dp(37)));
+        navigation.addView(button("影视",() -> startActivity(new Intent(this,VodActivity.class))),chipSpace(dp(37)));
         navigation.addView(savedNavigation,chipSpace(dp(37)));
         navigation.addView(button("球队关注",this::editTeams),chipSpace(dp(37)));
         navigation.addView(button("最近观看",this::showRecent),chipSpace(dp(37)));
@@ -562,7 +681,7 @@ public final class MainActivity extends Activity {
             chip.setSelected(source.equals(provider));
             if (all) continue;
             int status = loading.contains(provider) ? 0xffe5b773 : feedErrors.containsKey(provider) ? 0xffff9099
-                    : directory.containsKey(provider) ? LIVE : MUTED;
+                    : directory.containsKey(provider) ? 0xff72dfae : MUTED;
             GradientDrawable dot = new GradientDrawable();
             dot.setShape(GradientDrawable.OVAL);
             dot.setColor(status);
@@ -584,7 +703,7 @@ public final class MainActivity extends Activity {
         LinearLayout field = column();
         field.setPadding(dp(23),0,dp(23),0);
         field.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("搜索直播")
+        YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("搜索直播")
                 .setView(field)
                 .setNeutralButton("清除",(d,w) -> { query = ""; resetListing(); })
                 .setNegativeButton("取消",null)
@@ -606,7 +725,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderIfLive() {
-        if (!isDestroyed() && !watching && !showSaved && !showTelevision) populate();
+        if (foreground && !isDestroyed() && !watching && !showSaved && !showTelevision) populate();
     }
 
     private void populate() {
@@ -637,7 +756,9 @@ public final class MainActivity extends Activity {
         }
         competitionButton.setText(Competition.ALL.equals(competition) ? "赛事筛选" : "赛事 · " + competition);
         competitionButton.setSelected(!Competition.ALL.equals(competition));
-        sportsFilters.setVisibility(sportsVisibility);
+        sportsRow.setVisibility(sportsVisibility);
+        followedButton.setSelected(onlyFollowed);
+        followedButton.setText(onlyFollowed?"★ 只看关注":"只看关注");
         sourceScroll.setVisibility(sportsVisibility);
         if (showTelevision) {
             renderTelevisionChannels();
@@ -649,6 +770,7 @@ public final class MainActivity extends Activity {
                 lookupFavoriteName(url);
             }
         } else {
+            dirtyFeeds=false;
             renderSourceChips();
             Map<String,List<SportsCatalog.Event>> cards = new LinkedHashMap<>();
             int connected = 0, pending = 0, unavailable = 0;
@@ -657,15 +779,20 @@ public final class MainActivity extends Activity {
                 if (!supportsSport(provider)) continue;
                 if (!SportsCatalog.ALL.equals(source) && !source.equals(provider)) continue;
                 if (loading.contains(provider)) pending++;
-                if (feedErrors.containsKey(provider)) unavailable++;
+                else if (feedErrors.containsKey(provider)) unavailable++;
                 else if (directory.containsKey(provider)) connected++;
                 List<SportsCatalog.Event> events = directory.get(provider);
                 if (events == null) continue;
                 MatchListing.append(cards,events,sport,competition,search,provider);
             }
+            if (onlyFollowed) {
+                java.util.Iterator<List<SportsCatalog.Event>> iterator=cards.values().iterator();
+                while (iterator.hasNext()) if (!followed(iterator.next())) iterator.remove();
+            }
             notice.setText(cards.size() + " 场赛事 · " + connected + " 个来源在线"
                     + (pending > 0 ? " · " + pending + " 个加载中" : "")
-                    + (unavailable > 0 ? " · " + unavailable + " 个暂不可用" : ""));
+                    + (unavailable > 0 ? " · " + unavailable + " 个暂不可用" : "")
+                    + (updatedAt.isEmpty()||pending>0?"":" · "+updatedAt+" 更新"));
             int contentWidth = getResources().getConfiguration().screenWidthDp
                     - (mobile ? 24 : CONTENT_LEFT + CONTENT_RIGHT);
             int columns = contentWidth >= 840 ? 4 : contentWidth >= 610 ? 3
@@ -703,8 +830,20 @@ public final class MainActivity extends Activity {
                 more.setTag("more");
                 list.addView(more,chipSpace(dp(40)));
             }
-            if (cards.isEmpty()) list.addView(text(pending > 0 ? "正在读取赛事…" :
+            if (cards.isEmpty() && pending==0 && (onlyFollowed || !query.isEmpty() || !sport.equals("全部")
+                    || !source.equals(SportsCatalog.ALL) || !Competition.ALL.equals(competition)))
+                list.addView(button("清除筛选，查看全部直播",this::resetFilters),chipSpace(dp(40)));
+            if (cards.isEmpty() && pending>0) {
+                LinearLayout waiting=row();
+                waiting.setGravity(Gravity.CENTER);
+                ProgressBar spinner=new ProgressBar(this);
+                spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+                waiting.addView(spinner,dp(26),dp(26));
+                waiting.addView(text("   正在读取赛事…",16,MUTED));
+                list.addView(waiting,new LinearLayout.LayoutParams(-1,dp(105)));
+            } else if (cards.isEmpty()) list.addView(text(
                     unavailable > 0 && connected == 0 ? "来源暂不可用，可以刷新重试。"
+                            : onlyFollowed ? "关注的球队暂无符合条件的直播。"
                             : !Competition.ALL.equals(competition) ? "当前没有符合筛选条件的 " + competition + " 直播。"
                             : query.isEmpty() ? "当前没有符合条件的直播。" : "没有找到匹配的赛事。",17,MUTED));
         }
@@ -744,7 +883,7 @@ public final class MainActivity extends Activity {
             SportsCatalog.Event room = group.get(i);
             labels[i] = room.source + (room.detail.isEmpty() ? "" : " · " + room.detail);
         }
-        new AlertDialog.Builder(this).setTitle(group.get(0).title).setItems(labels,(dialog,index) -> {
+        new YingqiDialog.Builder(this).setTitle(group.get(0).title).setItems(labels,(dialog,index) -> {
             SportsCatalog.Event room = group.get(index);
             rememberListingPosition(tag);
             openEvent(room);
@@ -783,6 +922,92 @@ public final class MainActivity extends Activity {
         return routes.order(options,known,System.currentTimeMillis());
     }
 
+    private final Map<String,java.util.Set<String>> previousRooms=new LinkedHashMap<>();
+    private void notifyFavorites(String provider,List<SportsCatalog.Event> items){
+        java.util.Set<String> current=new LinkedHashSet<>();
+        for(SportsCatalog.Event e:items){
+            String key=e.favoriteUrl.isEmpty()?"event:"+provider+":"+e.id:e.favoriteUrl;
+            for(String url:saved) if(ReplayGuide.sameRoom(url,key))current.add(url);
+        }
+        java.util.Set<String> previous=previousRooms.put(provider,current);
+        if(previous==null||!foreground||!guidePrefs().getBoolean("anchorAlerts",true))return;
+        for(String url:current)if(!previous.contains(url)){
+            Toast.makeText(this,"收藏开播 · "+favoriteTitle(url),Toast.LENGTH_LONG).show();
+            break;
+        }
+    }
+
+    private TextView scoreCard;
+    private SportsCatalog.Event scoreEvent;
+    private boolean replayStarted;
+    private final Runnable updateScore=this::pollScore;
+    private void paintScore(){
+        if(scoreCard==null||scoreEvent==null)return;
+        SportsCatalog.Event e=scoreEvent;
+        String score=e.homeScore.isEmpty()?"":"   "+e.homeScore+" : "+e.awayScore;
+        String time=e.phase.isEmpty()?e.kickoff<=0?"":"   "+android.text.format.DateFormat.format("HH:mm",e.kickoff)+" 开赛":"   "+e.phase;
+        scoreCard.setText(e.title+score+time);
+    }
+    private void pollScore(){
+        SportsCatalog.Event before=scoreEvent;
+        if(!watching||!foreground||before==null||isDestroyed())return;
+        int generation=roomRequest;
+        catalogWork.execute(()->{
+            SportsCatalog.Event updated=null;
+            try {
+                for(SportsCatalog.Event item:SportsCatalog.scoreboard(before)){
+                    if(item.id.equals(before.id)&&item.title.equals(before.title)){updated=item;break;}
+                }
+            }catch(Exception ignored){}
+            SportsCatalog.Event found=updated;
+            handler.post(()->{
+                if(!watching||!foreground||generation!=roomRequest||isDestroyed())return;
+                if(found!=null){
+                    scoreEvent=found;
+                    paintScore();
+                    if(found.phase.matches(".*(完场|结束|已完赛).*")){findReplay();return;}
+                }
+                handler.postDelayed(updateScore,90000);
+            });
+        });
+    }
+    private void findReplay(){
+        if(replayStarted||scoreEvent==null||!guidePrefs().getBoolean("replays",true))return;
+        String title=scoreEvent.title;
+        String[] teams=ReplayGuide.teams(title);
+        if(teams.length!=2)return;
+        replayStarted=true;
+        int token=roomRequest;
+        List<VodCatalog.Source> sites=ReplayGuide.enabled(getSharedPreferences("cinema",MODE_PRIVATE));
+        if(sites.isEmpty())return;
+        showPlaybackStatus("直播结束，正在查找双方的比赛录像…");
+        java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger remaining=new java.util.concurrent.atomic.AtomicInteger(sites.size());
+        Runnable noResult=()->{
+            if(token==roomRequest&&watching&&!isDestroyed()&&done.compareAndSet(false,true))
+                showPlaybackStatus("尚未找到双方的比赛录像");
+        };
+        handler.postDelayed(noResult,18000);
+        for(VodCatalog.Source s:sites) catalogWork.execute(()->{
+            if(done.get()||token!=roomRequest)return;
+            try{
+                String data=VodCatalog.fetch(VodCatalog.query(s,"wd",teams[0].trim()));
+                for(VodCatalog.Film film:VodCatalog.films(s,data)){
+                    if(!ReplayGuide.accepts(title,film))continue;
+                    if(VodCatalog.lines(data,film.id).isEmpty()&&VodCatalog.lines(VodCatalog.fetch(VodCatalog.query(s,"ids",film.id)),film.id).isEmpty())continue;
+                    String snapshot=film.snapshot().toString();
+                    handler.post(()->{
+                        if(token!=roomRequest||!foreground||isDestroyed()||!done.compareAndSet(false,true))return;
+                        showPlaybackStatus("发现相关录像，请核对场次");
+                        new YingqiDialog.Builder(this).setTitle("相关回放 · 请核对日期").setMessage(film.title+"  "+film.year)
+                            .setPositiveButton("查看详情",(d,n)->startActivity(new Intent(this,VodActivity.class).putExtra("replay",snapshot)))
+                            .setNegativeButton("关闭",null).show();
+                    });
+                    break;
+                }
+            } catch(Exception ignored){} finally {if(remaining.decrementAndGet()==0)handler.post(noResult);}
+        });
+    }
     private void openEvent(SportsCatalog.Event event) {
         String key = event.favoriteUrl.isEmpty() ? "event:" + event.source + ":" + event.id : event.favoriteUrl;
         if (event != warmed || warmLoad == null || SystemClock.elapsedRealtime()-warmStarted >= 15000) {
@@ -918,13 +1143,13 @@ public final class MainActivity extends Activity {
             String url = links.get(i);
             titles[i] = favoriteTitle(url) + " · " + favoriteSource(url);
         }
-        new AlertDialog.Builder(this).setTitle("管理收藏")
+        new YingqiDialog.Builder(this).setTitle("管理收藏")
                 .setItems(titles,(dialog,index) -> favoriteActions(links.get(index)))
                 .setNegativeButton("关闭",null).show();
     }
 
     private void favoriteActions(String url) {
-        new AlertDialog.Builder(this).setTitle(favoriteTitle(url))
+        new YingqiDialog.Builder(this).setTitle(favoriteTitle(url))
                 .setItems(new String[]{"打开直播", "修改名称", "移除收藏"},(dialog,index) -> {
                     if (index == 0) openRoom(url,favoriteTitle(url));
                     else if (index == 1) renameFavorite(url);
@@ -941,7 +1166,7 @@ public final class MainActivity extends Activity {
         LinearLayout field = column();
         field.setPadding(dp(23),0,dp(23),0);
         field.addView(input);
-        new AlertDialog.Builder(this).setTitle("修改收藏名称")
+        new YingqiDialog.Builder(this).setTitle("修改收藏名称")
                 .setView(field)
                 .setNegativeButton("取消",null)
                 .setNeutralButton("恢复自动名称",(dialog,which) -> renameFavorite(url,""))
@@ -966,7 +1191,7 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmRemoveFavorite(String url) {
-        new AlertDialog.Builder(this).setTitle("移除收藏")
+        new YingqiDialog.Builder(this).setTitle("移除收藏")
                 .setMessage(favoriteTitle(url) + " · " + favoriteSource(url))
                 .setNegativeButton("取消",null)
                 .setPositiveButton("移除",(dialog,which) -> {
@@ -1003,7 +1228,7 @@ public final class MainActivity extends Activity {
             String option = options.get(i);
             labels[i] = option + (counts.containsKey(option) ? " · 有直播" : "");
         }
-        new AlertDialog.Builder(this).setTitle("筛选赛事")
+        new YingqiDialog.Builder(this).setTitle("筛选赛事")
                 .setSingleChoiceItems(labels,options.indexOf(competition),(dialog,index) -> {
                     competition = options.get(index);
                     dialog.dismiss();
@@ -1020,9 +1245,10 @@ public final class MainActivity extends Activity {
             if (!supportsSport(provider)) continue;
             choices.add(provider);
             display.add(provider + (loading.contains(provider) ? " · 加载中"
-                    : feedErrors.containsKey(provider) ? " · 暂不可用" : directory.containsKey(provider) ? " · 已连接" : ""));
+                    : feedErrors.containsKey(provider) ? " · 暂不可用" : directory.containsKey(provider)
+                    ? " · "+directory.get(provider).size()+" 条 · "+feedMs.get(provider)+" ms" : ""));
         }
-        new AlertDialog.Builder(this).setTitle("信号源")
+        new YingqiDialog.Builder(this).setTitle("信号源")
                 .setSingleChoiceItems(display.toArray(new String[0]),choices.indexOf(source),(dialog,index) -> {
                     source = choices.get(index);
                     dialog.dismiss();
@@ -1031,8 +1257,13 @@ public final class MainActivity extends Activity {
     }
 
     private void refresh() {
+        lastRefresh=SystemClock.elapsedRealtime();
+        handler.removeCallbacks(refreshTick);
+        if (foreground && guidePrefs().getInt("refreshMinutes",5)>0)
+            handler.postDelayed(refreshTick,guidePrefs().getInt("refreshMinutes",5)*60000L);
         for (String provider : SportsCatalog.SOURCES) if (loading.add(provider)) {
             catalogWork.execute(() -> {
+                long started=SystemClock.elapsedRealtime();
                 List<MatchGuide.Fixture> fixtures = new ArrayList<>();
                 List<SportsCatalog.Event> result = null;
                 String error = null;
@@ -1044,11 +1275,15 @@ public final class MainActivity extends Activity {
                 }
                 List<SportsCatalog.Event> events = result;
                 String problem = error;
+                long elapsed=SystemClock.elapsedRealtime()-started;
                 handler.post(() -> {
                     if (isDestroyed()) return;
                     loading.remove(provider);
+                    feedMs.put(provider,elapsed);
                     if (events != null) {
+                        notifyFavorites(provider,events);
                         directory.put(provider,events);
+                        updatedAt=android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString();
                         if (SportsCatalog.DAMI.equals(provider) || SportsCatalog.LIVE178.equals(provider)) {
                             KickoffReminder.replace(this,provider,fixtures);
                             syncReminders();
@@ -1056,17 +1291,19 @@ public final class MainActivity extends Activity {
                         feedErrors.remove(provider);
                         android.util.Log.i("YingqiTV", "Feed " + provider + ": " + events.size() + " events");
                     } else feedErrors.put(provider,problem);
-                    if (!watching && !showSaved && !showTelevision && supportsSport(provider)) {
+                    dirtyFeeds=true;
+                    if (foreground && !watching && !showSaved && !showTelevision && supportsSport(provider)) {
                         handler.removeCallbacks(renderCatalog);
-                        handler.postDelayed(renderCatalog,120);
+                        handler.postDelayed(renderCatalog,loading.isEmpty()?0:300);
                     }
                 });
             });
         }
-        if (!watching) populate();
+        if (page!=null && foreground && !watching) populate();
     }
 
     private void renderTelevisionChannels() {
+        prepareTelevision();
         List<TelevisionChannels.Channel> channels = new ArrayList<>(cctvChannels);
         channels.addAll(publicChannels);
         channels.addAll(regionalChannels);
@@ -1211,9 +1448,12 @@ public final class MainActivity extends Activity {
             channelCount.setText(indexes.size() + " 个");
             List<String> names = new ArrayList<>();
             for (int index : indexes) names.add(televisionStations.get(index).name);
-            stations.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_single_choice, names) {
+            stations.setAdapter(new ArrayAdapter<String>(this, 0, names) {
                 @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                    CheckedTextView entry = (CheckedTextView) super.getView(position, convertView, parent);
+                    CheckedTextView entry = convertView==null?YingqiDialog.entry(MainActivity.this):(CheckedTextView)convertView;
+                    entry.setText(getItem(position));
+                    entry.setBackgroundColor(Color.TRANSPARENT);
+                    entry.setCheckMarkDrawable(R.drawable.yq_tick);
                     entry.setLayoutParams(new AbsListView.LayoutParams(-1, dp(mobile ? 45 : 48)));
                     entry.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
                     entry.setSingleLine();
@@ -1289,7 +1529,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseTelevisionImport() {
-        new AlertDialog.Builder(this).setTitle("导入 M3U 频道列表")
+        new YingqiDialog.Builder(this).setTitle("导入 M3U 频道列表")
                 .setItems(new String[]{"从文件导入","从 HTTPS 地址导入"}, (dialog, index) -> {
                     if (index == 0) {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -1307,9 +1547,9 @@ public final class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setHint("https://…/channels.m3u");
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("频道列表地址")
+        YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("频道列表地址")
                 .setView(input).setNegativeButton("取消",null).setPositiveButton("导入",null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        dialog.setOnShowListener(ignored -> dialog.getButton(YingqiDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String address = input.getText().toString().trim();
             Uri uri = Uri.parse(address);
             if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
@@ -1382,6 +1622,7 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshTelevision(boolean manual) {
+        prepareTelevision();
         refreshVbsky(manual);
         if (refreshingTelevision) return;
         SharedPreferences settings = getPreferences(MODE_PRIVATE);
@@ -1390,7 +1631,7 @@ public final class MainActivity extends Activity {
         if (!manual && ((age >= 0 && age < televisionRefreshInterval)
                 || SystemClock.elapsedRealtime() < televisionRetryAt)) return;
         refreshingTelevision = true;
-        if (!watching) populate();
+        if (foreground && !watching) populate();
         io.execute(() -> {
             String domestic = "";
             String worldwide = "";
@@ -1574,6 +1815,15 @@ public final class MainActivity extends Activity {
     private void openPlayback(String title, SportsCatalog.Playback playback, boolean preferNetworkSpeed,
                               String favoriteKey) {
         cancelWarm();
+        handler.removeCallbacks(updateScore);
+        replayStarted=false;
+        scoreCard=null;
+        scoreEvent=null;
+        if(!preferNetworkSpeed&&isCatalogFavorite(favoriteKey)){
+            String[] parts=favoriteKey.split(":",3);
+            List<SportsCatalog.Event> matches=directory.get(parts[1]);
+            if(matches!=null)for(SportsCatalog.Event e:matches)if(e.id.equals(parts[2])){scoreEvent=e;break;}
+        }
         watching = true;
         televisionPlayback = preferNetworkSpeed;
         historyTitle = title;
@@ -1642,6 +1892,16 @@ public final class MainActivity extends Activity {
         stage.addView(roomLoading,new FrameLayout.LayoutParams(dp(135),-2,Gravity.CENTER));
         FrameLayout.LayoutParams dockSpace = new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         dockSpace.setMargins(dp(18),0,dp(18),dp(12));
+        if(scoreEvent!=null&&ReplayGuide.teams(scoreEvent.title).length==2){
+            scoreCard=compactLabel(this,"",15,TEXT,true);
+            scoreCard.setBackground(surface(this,0xba11101a,0,10,0));
+            scoreCard.setPadding(dp(14),dp(8),dp(14),dp(8));
+            FrameLayout.LayoutParams scoreSpace=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
+            scoreSpace.setMargins(dp(20),0,dp(20),dp(mobile?119:80));
+            stage.addView(scoreCard,scoreSpace);
+            paintScore();
+            handler.postDelayed(updateScore,90000);
+        }
         stage.addView(dock,dockSpace);
         setContentView(stage);
         showRoomLoading(true);
@@ -1688,11 +1948,11 @@ public final class MainActivity extends Activity {
             return;
         }
         if (lineDialog != null) return;
-        ArrayAdapter<String> entries = new ArrayAdapter<>(this, android.R.layout.select_dialog_singlechoice);
+        ArrayAdapter<String> entries = new ArrayAdapter<>(this, 0);
         entries.setNotifyOnChange(false);
         lineAdapter = entries;
         refreshLineRows();
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("选择线路和画质")
+        YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("选择线路和画质")
                 .setSingleChoiceItems(entries, line, (whichDialog, index) -> {
                     whichDialog.dismiss();
                     if (index != line || player == null || player.getPlayerError() != null
@@ -1861,6 +2121,7 @@ public final class MainActivity extends Activity {
                     if (televisionPlayback && autoFallback && recoverStation(session)) return;
                     showRoomLoading(false);
                     showPlaybackStatus("当前线路已结束。");
+                    findReplay();
                     showPlaybackMenu();
                 }
             }
@@ -2050,6 +2311,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showPlaybackMenu() {
+        if(scoreCard!=null)scoreCard.setVisibility(View.VISIBLE);
         if (playbackDock.getVisibility() != View.VISIBLE) {
             playbackDock.setVisibility(View.VISIBLE);
             if (lastPlaybackFocus == null || !lastPlaybackFocus.isShown() || !lastPlaybackFocus.requestFocus()) {
@@ -2073,6 +2335,7 @@ public final class MainActivity extends Activity {
     private void hidePlaybackMenu() {
         if (!canHidePlaybackMenu()) return;
         lastPlaybackFocus = playbackDock.findFocus();
+        if(scoreCard!=null)scoreCard.setVisibility(View.GONE);
         playbackDock.setVisibility(View.GONE);
         playbackStage.requestFocus();
     }
@@ -2109,6 +2372,11 @@ public final class MainActivity extends Activity {
         settings.addView(text(description,14,MUTED));
         Switch show = new Switch(this);
         show.setText("显示弹幕");
+        show.setBackground(YingqiDialog.choice(this));
+        show.setPadding(dp(12),0,dp(12),0);
+        show.setTextColor(TEXT);
+        show.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        show.setTrackTintList(ColorStateList.valueOf(BORDER));
         show.setTextSize(16);
         show.setChecked(danmakuEnabled);
         show.setFocusable(true);
@@ -2131,7 +2399,7 @@ public final class MainActivity extends Activity {
             preferences.edit().putInt("danmakuArea",index).apply();
             applyDanmakuAppearance();
         });
-        new AlertDialog.Builder(this).setTitle("弹幕设置").setView(settings)
+        new YingqiDialog.Builder(this).setTitle("弹幕设置").setView(settings)
                 .setPositiveButton("完成",null).show();
         show.requestFocus();
     }
@@ -2147,6 +2415,10 @@ public final class MainActivity extends Activity {
             RadioButton choice = new RadioButton(this);
             choice.setId(View.generateViewId());
             choice.setText(labels[i]);
+            choice.setButtonDrawable((android.graphics.drawable.Drawable)null);
+            choice.setBackground(YingqiDialog.choice(this));
+            choice.setGravity(Gravity.CENTER);
+            choice.setTextColor(TEXT);
             choice.setTextSize(14);
             choice.setFocusable(true);
             choice.setButtonTintList(new ColorStateList(
@@ -2180,7 +2452,7 @@ public final class MainActivity extends Activity {
 
     private AppUpdates updates;
     private Companion companion;
-    private AlertDialog pairingPrompt;
+    private YingqiDialog pairingPrompt;
     private RoomLoadingView.LineTransfer activeTransfer;
     private PlaybackInfo info;
     private final Runnable expireCompanion = this::disconnect;
@@ -2195,10 +2467,14 @@ public final class MainActivity extends Activity {
     }
 
     private void options() {
+        int minutes=guidePrefs().getInt("refreshMinutes",5);
         String[] choices={"界面主题","手机遥控","扫码备份与恢复","检查更新 · "+updates.version(),
-                companion==null?"连接状态 · 未连接":"断开手机连接"};
-        new AlertDialog.Builder(this).setTitle("设置").setItems(choices,(dialog,index)->{
-            if(index==0) new AlertDialog.Builder(this).setTitle("界面主题")
+                companion==null?"连接状态 · 未连接":"断开手机连接",
+                "体育自动刷新 · "+(minutes==0?"已关闭":minutes+" 分钟"),
+                "收藏开播提示 · "+(guidePrefs().getBoolean("anchorAlerts",true)?"开":"关"),
+                "直播结束查找回放 · "+(guidePrefs().getBoolean("replays",true)?"开":"关")};
+        new YingqiDialog.Builder(this).setTitle("设置").setItems(choices,(dialog,index)->{
+            if(index==0) new YingqiDialog.Builder(this).setTitle("界面主题")
                     .setSingleChoiceItems(new String[]{"暮紫","深海","纯黑 OLED"},guidePrefs().getInt("theme",0),(d,i)->{
                         d.dismiss();
                         guidePrefs().edit().putInt("theme",i).apply();
@@ -2208,6 +2484,12 @@ public final class MainActivity extends Activity {
             if(index==1 || index==2) pairDevice(index==2);
             if(index==3) handler.postDelayed(()->updates.check(true),200);
             if(index==4) disconnect();
+            if(index==5) setRefreshInterval();
+            if(index==6||index==7){
+                String key=index==6?"anchorAlerts":"replays";
+                guidePrefs().edit().putBoolean(key,!guidePrefs().getBoolean(key,true)).apply();
+                options();
+            }
         }).setNegativeButton("返回",null).show();
     }
 
@@ -2234,7 +2516,7 @@ public final class MainActivity extends Activity {
             code.setImageBitmap(qr(session.address(ip)));
             code.setAdjustViewBounds(true);
             code.setMaxHeight(dp(220));
-            pairingPrompt=new AlertDialog.Builder(this).setTitle(backup?"扫码备份与恢复":"手机遥控")
+            pairingPrompt=new YingqiDialog.Builder(this).setTitle(backup?"扫码备份与恢复":"手机遥控")
                     .setMessage(backup?"仅在可信网络扫码。备份含收藏链接，5 分钟内有效。":"同一局域网扫码，按手机上的按钮后自动关闭此窗口。30 分钟后断开。")
                     .setView(code).setNegativeButton("关闭",null).create();
             pairingPrompt.setOnDismissListener(d->{ if(pairingPrompt==d) { pairingPrompt=null; disconnect(); } });
@@ -2254,14 +2536,14 @@ public final class MainActivity extends Activity {
                 ProfileBackup p=ProfileBackup.parse(arg);
                 for(String key:p.links.keySet()) if(!isCatalogFavorite(key) && !LiveSource.valid(key)) throw new IllegalArgumentException();
                 disconnect();
-                new AlertDialog.Builder(this).setTitle("确认恢复？")
+                new YingqiDialog.Builder(this).setTitle("确认恢复？")
                         .setMessage("合并 "+p.links.size()+" 个收藏、"+p.teams.size()+" 支球队，并应用主题、弹幕和提醒设置。")
                         .setNegativeButton("取消",null).setPositiveButton("恢复",(d,w)->restoreProfile(p)).show();
             } catch(Exception e) { Toast.makeText(this,"备份文件无效",Toast.LENGTH_SHORT).show(); }
             return;
         }
         if(pairingPrompt!=null) {
-            AlertDialog prompt=pairingPrompt;
+            YingqiDialog prompt=pairingPrompt;
             pairingPrompt=null;
             prompt.dismiss();
         }
@@ -2332,9 +2614,9 @@ public final class MainActivity extends Activity {
         name.setHint("收藏名称（可选）");
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
         form.addView(name);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.add_live_link)
+        YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle(R.string.add_live_link)
                 .setView(form).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        dialog.setOnShowListener(ignored -> dialog.getButton(YingqiDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String url = link.getText().toString().trim();
             if (!LiveSource.valid(url)) {
                 link.setError("请输入受支持的 HTTPS 直播间或视频直链");
@@ -2380,7 +2662,7 @@ public final class MainActivity extends Activity {
             TextView manual = text(address, 11, MUTED);
             manual.setGravity(Gravity.CENTER);
             contents.addView(manual);
-            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("用手机添加直播链接")
+            YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("用手机添加直播链接")
                     .setView(contents).setPositiveButton("关闭", null).create();
             dialog.setOnDismissListener(ignored -> stopPairing());
             dialog.show();
@@ -2410,7 +2692,7 @@ public final class MainActivity extends Activity {
         FavoriteStore.save(getPreferences(MODE_PRIVATE),saved,customNames,automaticNames);
     }
 
-    private String localIp() throws Exception {
+    static String localIp() throws Exception {
         List<NetworkInterface> networks = Collections.list(NetworkInterface.getNetworkInterfaces());
         for (boolean preferred : new boolean[]{true, false}) {
             for (NetworkInterface network : networks) {
@@ -2425,7 +2707,7 @@ public final class MainActivity extends Activity {
         throw new IllegalStateException("No LAN address");
     }
 
-    private Bitmap qr(String value) throws Exception {
+    static Bitmap qr(String value) throws Exception {
         int size = 312;
         com.google.zxing.common.BitMatrix matrix = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size);
         int[] pixels = new int[size * size];
@@ -2501,13 +2783,14 @@ public final class MainActivity extends Activity {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextSize(15);
+        TvDesign.styleAction(button);
         button.setMinWidth(dp(55));
         button.setMinimumWidth(dp(55));
         button.setMinHeight(dp(42));
         button.setMinimumHeight(dp(42));
-        button.setPadding(dp(12), dp(7), dp(12), dp(7));
-        button.setTextColor(Color.WHITE);
+        button.setPadding(dp(TvDesign.ACTION_INSET), dp(7), dp(TvDesign.ACTION_INSET), dp(7));
+        button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},
+                {android.R.attr.state_focused},{android.R.attr.state_selected},{}},new int[]{MUTED,TEXT,ACCENT,TEXT}));
         button.setBackground(controlBackground());
         return button;
     }

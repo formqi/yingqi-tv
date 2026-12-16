@@ -8,6 +8,14 @@ import android.text.TextUtils;
 import android.widget.TextView;
 
 final class TvDesign {
+    static final int ACTION_INSET=12;
+    static void styleAction(TextView button){
+        button.setTextSize(15);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
     static int BG = 0xff18141d;
     static int PANEL = 0xff27212f;
     static int BORDER = 0xff493e54;
@@ -34,6 +42,13 @@ final class TvDesign {
         result.setColor(fill);
         result.setCornerRadius(dp(context,corner));
         if (stroke > 0) result.setStroke(dp(context,stroke),border);
+        return result;
+    }
+
+    static StateListDrawable heroButton(Context context){
+        StateListDrawable result=new StateListDrawable();
+        result.addState(new int[]{android.R.attr.state_focused},surface(context,0x44000000,ACCENT,12,2));
+        result.addState(new int[]{},surface(context,0x22000000,0,12,0));
         return result;
     }
 

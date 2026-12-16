@@ -76,7 +76,7 @@ final class PosterCache {
         misses.evictAll();
     }
 
-    private static Bitmap fetch(String address) {
+    static Bitmap fetch(String address) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(address);
@@ -85,6 +85,10 @@ final class PosterCache {
             connection.setConnectTimeout(3500);
             connection.setReadTimeout(3500);
             connection.setRequestProperty("User-Agent",LiveSource.DESKTOP_AGENT);
+            if (url.getHost().endsWith(".doubanio.com")) {
+                connection.setRequestProperty("Referer","https://movie.douban.com/");
+                connection.setReadTimeout(6500);
+            }
             byte[] bytes;
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
