@@ -1,6 +1,6 @@
 # 映栖台
 
-<img src="docs/images/yingqi.png" width="88" alt="映栖台图标">
+<img src="docs/images/yingqi-14.svg" width="88" alt="映栖台图标">
 
 [![版本](https://img.shields.io/github/v/release/formqi/yingqi-tv?label=Release)](https://github.com/formqi/yingqi-tv/releases/latest)
 [![下载](https://img.shields.io/github/downloads/formqi/yingqi-tv/total?label=Release%20assets)](https://github.com/formqi/yingqi-tv/releases)
@@ -12,36 +12,45 @@
 
 ## 首页
 
-![映栖台 1.2 安卓电视首页](docs/images/home.jpg)
+![映栖台 1.4 安卓电视首页](docs/images/home-14.jpg)
 
-## 下载 1.3
+## 下载 1.4
 
 安装文件也可以从 [GitHub Releases](https://github.com/formqi/yingqi-tv/releases/latest) 下载。
 
 | 设备 | 文件 | 怎么用 |
 | --- | --- | --- |
-| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.3/yingqi-android-tv-1.3.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
-| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.3/yingqi-android-mobile-1.3.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
+| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.4/yingqi-android-tv-1.4.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
+| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.4/yingqi-android-mobile-1.4.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.3/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.4/SHA256SUMS)
 
 下载徽章统计所有 Release 附件，包括校验文件和重复下载。旧版本可在 Releases 中找到。
 
-## 1.3 新功能
+## 1.4 新功能
 
-- 体育首页可以看七天赛程，按项目或关注的球队筛选。选中一场比赛即可关注其中一队。
-- 「影视」支持按年份、地区、类型和评分筛选。没看完的影片会留在「继续观看」里。
-- 打开「选集」时，焦点默认落在下一集。按下键回到当前集，按左右键从列表直接回到切集按钮。
+- 体育首页把队徽、开赛时间和比分放在同一张卡片上。电视端停留在比赛上可以静音预览，在「设置」里可以关闭。
+- 右上角的「信号源」集中显示各来源的赛事条数和加载耗时。进入直播后，按 ↓ 打开底栏，选双箭头切换线路。
+- 影视发现页可以横向浏览片单。「继续观看」显示上次的进度，播放时能在侧栏选集。
+- 默认主题改为石墨蓝，保留暮紫、深海和纯黑。弹窗、遥控焦点和播放器按钮也换了新样式。
 
 [影视操作说明](docs/vod.md) · [本次更新](docs/release-notes.md)
 
-## 直播时怎么操作
+## 电视实机画面
 
-按 ↓ 呼出菜单，选择「换线路」或「信息」。实际播放时，电视硬件视频层在系统截图里呈黑色。
-
-| 线路与画质 | 实时播放信息 |
+| 选中比赛 | 预览与主题设置 |
 | --- | --- |
-| ![换线路](docs/images/lines.jpg) | ![播放信息](docs/images/info.jpg) |
+| ![赛事焦点](docs/images/focus-14.jpg) | ![设置](docs/images/settings-14.jpg) |
+
+**直播底栏**　按 ↓ 呼出，左右移动焦点，按确认键操作。
+
+![直播操作栏](docs/images/player-14.jpg)
+
+**影视发现**　用「换一部」浏览推荐，也可以直接搜索片名。
+
+![影视推荐](docs/images/cinema-14.jpg)
+
+## 使用提示
 
 - 「球队关注」支持从赛程选队或输入名称。提醒默认关闭，打开后会根据已获取的赛程提前 5 分钟提醒。后台通知可能因系统限制延迟。
 - 「最近观看」只记录已播出画面的房间和频道，最多 30 条。

@@ -6,26 +6,25 @@
 <style>
 body{max-width:970px;margin:0 auto;padding:24px;color:#faf6ff;background:#14101b;font:16px/1.6 system-ui}
 a{color:#ddb6ff}h1{font-size:clamp(24px,4vw,38px);margin:18px 0 8px}
-img{width:100%;display:block;border-radius:15px;border:1px solid #493e54}
+img{aspect-ratio:16/9;object-fit:contain;background:#101013;width:100%;display:block;border-radius:15px;border:1px solid #493e54}
 nav{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0}
 button{font:inherit;background:#30233d;color:inherit;padding:8px 15px;border:0;border-radius:12px;cursor:pointer}
 [aria-pressed=true]{background:#dec0ff;color:#281738}button:focus-visible{outline:3px solid white}
 small{color:#c9bace}p{min-height:3em}header{display:flex;justify-content:space-between}
 </style>
-<header><a href="./">← 映栖台</a><span>1.2 · 电视实机演示</span></header>
-<h1>从找比赛到换线路</h1>
+<header><a href="./">← 映栖台</a><span>1.4 · 电视实机演示</span></header>
+<h1>用遥控器看比赛</h1>
 <nav aria-label="选择操作"></nav>
-<img src="images/home.jpg" alt="映栖台首页">
+<img src="images/home-14.jpg" alt="映栖台首页">
 <p aria-live="polite"></p>
-<small>可用左右键切换步骤。以下画面来自电视实测，硬件视频层在系统截图中呈黑色。线路和频道会随时间及网络变化。</small>
+<small>可用左右键切换步骤。画面来自电视实测，播放底栏与影视推荐为局部截图。</small>
 <script>
 const steps=[
- ['首页','home','方向键选中比赛，按确认进入直播。多路信号会先列出可选房间。'],
- ['搜索','search','进入设置，选手机遥控。扫码后在手机上输入 U23，电视会显示匹配的赛事。'],
- ['换线路','lines','播放时按 ↓ 打开菜单，选择换线路。这里第 3 条是 HLS，第 4 条是同分辨率的 FLV。'],
- ['播放信息','info','切到第 4 条后，打开信息查看实际渲染帧率、网速和缓冲时长。来源未标注码率时会显示缺失。'],
- ['换台','channels','进入电视直播，左右键换台。确认键打开分类列表，按左键可切换到分类列。'],
- ['设置','settings','在首页进入设置，可换主题、扫码备份和检查更新。备份只在可信网络中操作。']
+ ['首页','home-14','先选足球、篮球或电竞，再用「赛事筛选」找联赛。想看接下来的比赛，打开「七天赛程」。'],
+ ['选比赛','focus-14','用方向键选中比赛。开启静音预览后，停留片刻可预览支持的直播。按确认键进入。'],
+ ['直播底栏','player-14','直播时按 ↓，选双箭头切换线路。右边依次是弹幕、播放信息和收藏。'],
+ ['设置','settings-14','从首页右上角进入设置，可以切换主题、调整刷新间隔或关闭赛事静音预览。'],
+ ['影视','cinema-14','在顶部选择「影视」。按「换一部」浏览推荐，或进入「搜索影片」输入片名。']
 ];
 const nav=document.querySelector('nav'),img=document.querySelector('img');
 let current=0;
