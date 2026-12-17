@@ -3,7 +3,6 @@ package local.footballroom.tv;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
-import android.widget.Toast;
 import androidx.core.content.FileProvider;
 import java.io.*;
 import java.net.*;
@@ -48,7 +47,7 @@ final class AppUpdates {
     }
 
     private boolean active() { return !host.isFinishing() && !host.isDestroyed() && host.hasWindowFocus(); }
-    private void message(String message) { Toast.makeText(host,message,Toast.LENGTH_LONG).show(); }
+    private void message(String message) { UiFeedback.show(host,message,4200); }
 
     private static void fetch(String url,OutputStream out,int limit) throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();

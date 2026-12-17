@@ -149,12 +149,12 @@ final class VodCatalog {
 
     static class Film {
         final Source source;
-        final String title,id,meta,year,type,poster,remark,cast,summary,region,score,director,photos;
+        final String title,id,meta,year,type,poster,banner,remark,cast,summary,region,score,director,photos;
         String key() { return title.replace(" ","")+"|"+year+"|"+category(type); }
 
         JSONObject snapshot() throws Exception {
             return new JSONObject().put("vod_name",title).put("vod_id",id).put("vod_year",year)
-                    .put("type_name",type).put("vod_pic",poster).put("vod_remarks",remark)
+                    .put("type_name",type).put("vod_pic",poster).put("vod_pic_slide",banner).put("vod_remarks",remark)
                     .put("vod_actor",cast).put("vod_content",summary).put("vod_area",region)
                     .put("vod_director",director).put("vod_actor_pic",photos).put("vod_score",score).put("site",source.url);
         }
@@ -166,6 +166,7 @@ final class VodCatalog {
             type=obj.optString("type_name").trim();
             remark=obj.optString("vod_remarks").trim();
             poster=obj.optString("vod_pic").trim().replaceFirst("^http:","https:");
+            banner=obj.optString("vod_pic_slide").trim().replaceFirst("^http:","https:");
             region=obj.optString("vod_area").trim();
             director=shorten(obj.optString("vod_director"),90);
             photos=shorten(obj.optString("vod_actor_pic",obj.optString("actor_pic")),3000);

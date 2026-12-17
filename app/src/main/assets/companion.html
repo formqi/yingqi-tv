@@ -1,7 +1,3 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>映栖台</title>
-<style>body{margin:6vh auto;padding:16px;max-width:410px;background:#17131e;color:#faf6ff;font:16px system-ui}button,input,a{box-sizing:border-box;display:block;width:100%;border:0;background:#302637;color:inherit;text-align:center;padding:16px 6px;border-radius:14px;font:inherit;margin:6px 0;text-decoration:none}button:active,a,.main{background:#e3bcff;color:#32194a}section{display:flex;gap:9px}p,output{color:#d4bfdc;line-height:1.7}h1{font-size:24px}</style>
-<h1>映栖台</h1>
 <div id="remote" hidden><p>仅控制当前连接的映栖台</p>
 <form id="query"><input id="keyword" placeholder="球队、赛事或主播" maxlength="60"><button class="main">在电视上搜索</button></form>
 <section><button data-c="previous">上一台</button><button data-c="channels">电视频道</button><button data-c="next">下一台</button></section>
@@ -22,4 +18,4 @@ async function send(cmd,arg=''){
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>send(b.dataset.c));
 $('query').onsubmit=e=>{e.preventDefault();send('search',$('keyword').value)};
 $('restore').onclick=async()=>{let f=$('file').files[0];if(!f||f.size>131072){$('status').textContent='请选择 128 KB 以内的备份';return}send('restore',await f.text())};
-</script></html>
+</script>

@@ -3,7 +3,6 @@ package local.footballroom.tv;
 import android.app.*;
 import android.content.*;
 import android.os.Build;
-import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONException;
 import java.util.*;
@@ -59,7 +58,7 @@ public final class KickoffReminder extends BroadcastReceiver {
         if (p.getBoolean("enabled",false)) {
             next = MatchGuide.plan(upcoming(c,p.getStringSet("teams",Collections.emptySet())),now,sent,keep,f -> {
                 if (!foreground) return notifyMatch(c,f);
-                Toast.makeText(c,"即将开赛 · " + f.description(),Toast.LENGTH_LONG).show();
+                UiFeedback.show(c,"即将开赛 · " + f.description(),4200);
                 return true;
             });
         }

@@ -20,12 +20,12 @@ final class VodInput extends NanoHTTPD {
 
     @Override public Response serve(IHTTPSession session) {
         if (!path.equals(session.getUri()) || android.os.SystemClock.elapsedRealtime()>=expires)
-            return newFixedLengthResponse(Response.Status.NOT_FOUND,MIME_PLAINTEXT,"二维码已失效");
+            return page(Response.Status.NOT_FOUND,"二维码已失效","请在电视上重新打开手机输入。");
         if (session.getMethod()==Method.GET)
-            return newFixedLengthResponse("<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-                    +"<style>body{background:#18141d;color:#e1b8ff;padding:6vw}input,button{display:block;padding:14px;border:0;border-radius:12px;font-size:17px;margin:18px 0;width:100%}button{background:#e1b8ff}</style>"
-                    +"<h2>映栖台 · "+title+"</h2><form method=post><input name=value required maxlength=2048>"
-                    +"<button>发送到电视</button></form>仅在可信局域网使用。发送后请在电视上确认。");
+            return page(Response.Status.OK,android.text.TextUtils.htmlEncode(title),
+                    "<form method='post'><label for='value'>输入内容</label>"
+                    +"<input id='value' name='value' required maxlength='2048' placeholder='输入或粘贴内容' autocomplete='off'>"
+                    +"<button>发送到电视</button></form><p>发送后请在电视上确认。仅在可信局域网使用。</p>");
         try {
             int size=Integer.parseInt(session.getHeaders().get("content-length"));
             if (session.getMethod()==Method.POST && size>0 && size<=20000) {
@@ -33,10 +33,16 @@ final class VodInput extends NanoHTTPD {
                 String value=session.getParms().get("value");
                 if (value!=null && value.length()<=2048) {
                     receiver.accept(value.trim());
-                    return newFixedLengthResponse("<meta charset=utf-8>请在电视上确认。");
+                    return page(Response.Status.OK,"已发送","请在电视上确认。");
                 }
             }
         } catch (Exception ignored) {}
-        return newFixedLengthResponse(Response.Status.BAD_REQUEST,MIME_PLAINTEXT,"输入有误");
+        return page(Response.Status.BAD_REQUEST,"输入有误","请返回后重新输入。");
+    }
+    private Response page(Response.Status status,String heading,String body){
+        Response r=newFixedLengthResponse(status,"text/html; charset=utf-8",PhonePage.render("映栖台",heading,body));
+        r.addHeader("Cache-Control","no-store");
+        r.addHeader("Referrer-Policy","no-referrer");
+        return r;
     }
 }

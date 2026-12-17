@@ -19,9 +19,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 final class PosterCache {
+    interface Target { void show(Bitmap bitmap); }
     private static final int MAX_IMAGE_BYTES = 1_500_000;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(32));
-    private final Map<String,List<WeakReference<MatchArtwork>>> pending = new HashMap<>();
+    private final Map<String,List<WeakReference<Target>>> pending = new HashMap<>();
     private final LruCache<String,Bitmap> images = new LruCache<String,Bitmap>(6 * 1024 * 1024) {
         @Override protected int sizeOf(String key,Bitmap value) { return value.getByteCount(); }
     };
@@ -30,7 +31,7 @@ final class PosterCache {
 
     PosterCache(Handler main) { this.main = main; }
 
-    void load(String address, MatchArtwork view) {
+    void load(String address, Target view) {
         if (!address.startsWith("https://")) return;
         Bitmap cached = images.get(address);
         if (cached != null) {
@@ -39,27 +40,27 @@ final class PosterCache {
         }
         Long failure = misses.get(address);
         if (failure != null && android.os.SystemClock.elapsedRealtime() - failure < 60_000) return;
-        List<WeakReference<MatchArtwork>> waiters = pending.get(address);
+        List<WeakReference<Target>> waiters = pending.get(address);
         if (waiters != null) {
             waiters.add(new WeakReference<>(view));
             return;
         }
-        List<WeakReference<MatchArtwork>> waiting = new ArrayList<>();
+        List<WeakReference<Target>> waiting = new ArrayList<>();
         waiting.add(new WeakReference<>(view));
         pending.put(address,waiting);
         try {
             worker.execute(() -> {
                 Bitmap image = fetch(address);
                 main.post(() -> {
-                    List<WeakReference<MatchArtwork>> targets = pending.remove(address);
+                    List<WeakReference<Target>> targets = pending.remove(address);
                     if (targets == null) return;
                     if (image == null) {
                         misses.put(address,android.os.SystemClock.elapsedRealtime());
                         return;
                     }
                     images.put(address,image);
-                    for (WeakReference<MatchArtwork> item : targets) {
-                        MatchArtwork target = item.get();
+                    for (WeakReference<Target> item : targets) {
+                        Target target = item.get();
                         if (target != null) target.show(image);
                     }
                 });

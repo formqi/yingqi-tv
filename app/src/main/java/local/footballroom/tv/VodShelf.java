@@ -36,6 +36,27 @@ final class VodShelf {
         return result;
     }
 
+    void checkpoint(Film film,String label,long offset,long duration,boolean ended)throws Exception{
+        JSONObject previous=entries.get(film.key());
+        JSONObject episodes=previous==null?null:previous.optJSONObject("episodeProgress");
+        if(episodes==null){
+            episodes=new JSONObject();
+            if(previous!=null&&!previous.optString("label").isEmpty())
+                episodes.put(previous.optString("label"),progress(previous));
+        }
+        put(film,label,ended?0:offset);
+        JSONObject row=entries.get(film.key());
+        row.put("duration",duration);
+        episodes.put(label,ended?100:progress(row));
+        row.put("episodeProgress",episodes);
+    }
+    int watched(Film film,String label){
+        JSONObject row=entries.get(film.key());
+        if(row==null)return 0;
+        JSONObject episodes=row.optJSONObject("episodeProgress");
+        return episodes!=null?episodes.optInt(label):label.equals(row.optString("label"))?progress(row):0;
+    }
+
     static int progress(JSONObject row) {
         if (row==null) return 0;
         long duration=row.optLong("duration"),position=row.optLong("ms");

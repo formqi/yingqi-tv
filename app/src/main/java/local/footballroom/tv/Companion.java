@@ -23,7 +23,8 @@ final class Companion extends NanoHTTPD {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             byte[] buf=new byte[4096];
             for(int n;(n=src.read(buf))>=0;) out.write(buf,0,n);
-            html=out.toString("UTF-8").replace("MODE",snapshot==null?"remote":"backup");
+            html=PhonePage.render("映栖台",snapshot==null?"手机遥控":"备份与恢复",
+                    out.toString("UTF-8").replace("MODE",snapshot==null?"remote":"backup"));
         }
     }
 
@@ -40,7 +41,7 @@ final class Companion extends NanoHTTPD {
 
     @Override public Response serve(IHTTPSession s) {
         if (!token.equals(s.getUri()) || SystemClock.elapsedRealtime()>=deadline)
-            return reply(Response.Status.NOT_FOUND,"text/plain","已过期");
+            return reply(Response.Status.NOT_FOUND,"text/html",PhonePage.render("映栖台","连接已过期","请在电视上重新扫码。"));
         if (s.getMethod()==Method.GET) {
             if (backup!=null && s.getParameters().containsKey("file")) {
                 Response file=reply(Response.Status.OK,"application/json",backup);

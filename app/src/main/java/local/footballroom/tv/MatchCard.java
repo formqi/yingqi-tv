@@ -2,99 +2,193 @@ package local.footballroom.tv;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-
-import java.util.LinkedHashSet;
-import java.util.List;
+import android.widget.*;
+import java.util.*;
 import java.util.regex.Pattern;
-
 import static local.footballroom.tv.TvDesign.*;
 
-final class MatchCard extends LinearLayout {
-    private static final Pattern TEAMS = Pattern.compile(
-            "(?i)(?:\\s+vs\\.?\\s+|\\s*(?:对阵|对战)\\s*|(?<=[一-龥])\\s*vs\\.?\\s*(?=[一-龥]))");
-
-    MatchCard(Context context, List<SportsCatalog.Event> events, PosterCache posters, boolean followed) {
-        super(context);
-        SportsCatalog.Event first = events.get(0);
-        SportsCatalog.Event score = first;
-        String cover = "";
-        LinkedHashSet<String> providers = new LinkedHashSet<>();
-        for (SportsCatalog.Event event : events) {
+final class MatchCard extends FrameLayout {
+    private static final Pattern TEAMS=Pattern.compile("(?i)\\s+vs\\.?\\s+|\\s*(?:对阵|对战)\\s*|(?<=[一-龥])vs(?=[一-龥])");
+    private static final Pattern START=Pattern.compile("(?<![0-9])(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?![0-9])");
+    private final MatchArtwork image;
+    private final PosterCache posters;
+    private final TextView dot;
+    private Runnable refreshArt;
+    void artReady(){if(hasFocus()&&refreshArt!=null)refreshArt.run();}
+    void onArtwork(Runnable callback){refreshArt=callback;}
+    android.graphics.Bitmap artwork(){return image.poster();}
+    int tone(){return image.tone();}
+    private String points="";
+    private final List<TextView> numbers=new ArrayList<>();
+    private TextView live;
+    private android.view.TextureView preview;
+    private View shade;
+    String score(){return points;}
+    void flashScore(){for(TextView number:numbers)TvDesign.pulse(number);}
+    android.view.TextureView attachPreview(){
+        preview=new android.view.TextureView(getContext());
+        preview.setAlpha(0f);
+        addView(preview,1,new FrameLayout.LayoutParams(-1,-1));
+        shade=new View(getContext());
+        shade.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xea101116,0x55101116}));
+        shade.setVisibility(INVISIBLE);
+        addView(shade,2,new FrameLayout.LayoutParams(-1,-1));
+        return preview;
+    }
+    void showPreview(){
+        if(preview==null)return;
+        shade.setVisibility(VISIBLE);
+        preview.animate().alpha(1f).setDuration(180).start();
+        live.setText("预览");
+    }
+    void removePreview(){
+        if(preview==null)return;
+        removeView(preview);removeView(shade);
+        preview=null;shade=null;live.setText("直播");
+    }
+    MatchCard(Context c,List<SportsCatalog.Event> events,PosterCache posters,boolean followed){
+        super(c);
+        this.posters=posters;
+        SportsCatalog.Event first=events.get(0),score=first;
+        String cover="";
+        Set<String> providers=new LinkedHashSet<>();
+        for(SportsCatalog.Event event:events){
             providers.add(event.source);
-            if (cover.isEmpty() && !event.cover.isEmpty()) cover = event.cover;
-            if (score.homeScore.isEmpty() && !event.homeScore.isEmpty()) score = event;
+            if(cover.isEmpty())cover=event.cover;
+            if(score.homeScore.isEmpty()&&!event.homeScore.isEmpty())score=event;
         }
-        String sources = TextUtils.join(" · ",providers);
-        setTag(first.group.isEmpty() ? first.source + "/" + first.id : first.group);
-        setContentDescription(first.title + "；" + sources + (first.detail.isEmpty() ? "" : " · " + first.detail));
-        setOrientation(VERTICAL);
+        String sources=TextUtils.join(" · ",providers);
+        setTag(first.group.isEmpty()?first.source+"/"+first.id:first.group);
+        setContentDescription(first.title+" "+score.homeScore+" "+score.awayScore+" "+sources+" "+first.detail);
         setFocusable(true);
         setClickable(true);
-        setBackground(selectable(context,15));
-        setPadding(dp(11),dp(9),dp(11),dp(8));
-
-        LinearLayout header = new LinearLayout(context);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        String league = first.detail.isEmpty() ? first.sport : first.detail;
-        header.addView(compactLabel(context,followed ? "★ " + league : league,11,ACCENT,true),new LayoutParams(0,-2,1));
-        TextView live = compactLabel(context,"直播",10,LIVE,true);
-        live.setPadding(dp(7),dp(3),dp(7),dp(3));
-        live.setBackground(surface(context,0xff473028,0,7,0));
-        header.addView(live);
-        addView(header,new LayoutParams(-1,-2));
-
-        LinearLayout body = new LinearLayout(context);
-        body.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout lines = new LinearLayout(context);
-        lines.setOrientation(VERTICAL);
-        lines.setGravity(Gravity.CENTER_VERTICAL);
-        String[] matchup = TEAMS.split(first.title,2);
-        if (matchup.length == 2) {
-            lines.addView(teamLine(matchup[0],score.homeScore),new LayoutParams(-1,dp(24)));
-            lines.addView(teamLine(matchup[1],score.awayScore),new LayoutParams(-1,dp(24)));
-        } else {
-            TextView headline = text(context,first.title,15,TEXT);
-            headline.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-            headline.setMaxLines(2);
-            headline.setEllipsize(TextUtils.TruncateAt.END);
-            lines.addView(headline);
+        setBackground(surface(c,PANEL,0,19,0));
+        setClipToOutline(true);
+        StateListDrawable rim=new StateListDrawable();
+        rim.addState(new int[]{android.R.attr.state_focused},surface(c,0x0fffffff,WHITE,19,3));
+        rim.addState(new int[]{android.R.attr.state_pressed},surface(c,0x26ffffff,WHITE,19,2));
+        rim.addState(new int[]{},surface(c,0,0x22ffffff,19,1));
+        setForeground(rim);
+        image=new MatchArtwork(c,first.sport,first.title.hashCode());
+        addView(image,-1,-1);
+        posters.load(cover,image);
+        LinearLayout stack=new LinearLayout(c);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        stack.setPadding(d(16),d(12),d(16),d(12));
+        addView(stack,-1,-1);
+        LinearLayout top=new LinearLayout(c);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        String league=first.detail.isEmpty()?first.sport:first.detail;
+        String clock=!score.phase.isEmpty()?score.phase:score.kickoff>0?
+                android.text.format.DateFormat.format("HH:mm",score.kickoff).toString():"";
+        String matchTitle=first.title;
+        java.util.regex.Matcher start=START.matcher(matchTitle);
+        if(start.find()){
+            if(clock.isEmpty())clock=start.group();
+            matchTitle=start.replaceFirst(" ").trim();
         }
-        body.addView(lines,new LayoutParams(0,-1,1));
-        MatchArtwork artwork = new MatchArtwork(context,first.sport);
-        artwork.setBackground(surface(context,0xff352841,0,8,0));
-        artwork.setClipToOutline(true);
-        LayoutParams artSpace = new LayoutParams(dp(65),dp(46));
-        artSpace.leftMargin = dp(8);
-        body.addView(artwork,artSpace);
-        posters.load(cover,artwork);
-        addView(body,new LayoutParams(-1,0,1));
-
-        View rule = new View(context);
-        rule.setBackgroundColor(BORDER);
-        LayoutParams ruleSpace = new LayoutParams(-1,dp(1));
-        ruleSpace.bottomMargin = dp(6);
-        addView(rule,ruleSpace);
-        addView(compactLabel(context,sources,11,MUTED,false));
+        top.addView(compactLabel(c,(followed?"★  ":"")+league,12,0xffced1db,true),new LinearLayout.LayoutParams(0,-2,1));
+        if(!clock.isEmpty()){
+            TextView time=compactLabel(c,clock,12,WHITE,true);
+            time.setMaxWidth(d(75));
+            time.setPadding(0,0,d(10),0);
+            top.addView(time);
+        }
+        dot=compactLabel(c,"●",12,0xffff5168,true);
+        top.addView(dot,d(14),-2);
+        live=compactLabel(c,"直播",11,WHITE,true);
+        top.addView(live);
+        stack.addView(top);
+        LinearLayout body=new LinearLayout(c);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_VERTICAL);
+        String[] teams=TEAMS.split(matchTitle,2);
+        if(teams.length==2){
+            String cleaned=teams[0].trim().replaceFirst("^(?:沙特联|印超|越南联|英超|欧冠|西甲|意甲|法甲|德甲|中超|CBA|NBA) +","");
+            if(!cleaned.isEmpty())teams[0]=cleaned;
+        }
+        if(teams.length==2){
+            String home="",away="";
+            for(SportsCatalog.Event event:events){
+                if(home.isEmpty())home=event.homeBadge;
+                if(away.isEmpty())away=event.awayBadge;
+            }
+            body.addView(team(teams[0],score.homeScore,home),-1,d(32));
+            body.addView(team(teams[1],score.awayScore,away),-1,d(32));
+        }else{
+            TextView title=text(c,matchTitle.isEmpty()?first.title:matchTitle,18,WHITE);
+            title.setMaxLines(2);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setShadowLayer(d(3),0,1,0x88000000);
+            body.addView(title);
+        }
+        stack.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        stack.addView(compactLabel(c,sources,12,0xffc9cad8,false));
     }
-
-    private LinearLayout teamLine(String name, String score) {
-        Context context = getContext();
-        LinearLayout row = new LinearLayout(context);
+    private static final class Badge extends TextView implements PosterCache.Target {
+        Badge(Context c,String name){
+            super(c);
+            String key=name.trim();
+            setText(key.isEmpty()?"·":key.substring(0,key.offsetByCodePoints(0,1)));
+            setTextSize(11);setGravity(Gravity.CENTER);setTextColor(WHITE);
+            int tone=android.graphics.Color.HSVToColor(new float[]{Math.abs(name.hashCode()%360),.51f,.60f});
+            setBackground(surface(c,tone,0,14,0));
+            setClipToOutline(true);
+        }
+        public void show(android.graphics.Bitmap bitmap){
+            setText("");
+            android.graphics.drawable.BitmapDrawable crest=new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
+            setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
+                    surface(getContext(),WHITE,0,14,0),crest}));
+        }
+    }
+    private View team(String name,String score,String url){
+        LinearLayout row=new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(compactLabel(context,name.trim(),15,TEXT,true),new LayoutParams(0,-2,1));
-        if (!score.isEmpty()) {
-            TextView number = compactLabel(context,score,16,LIVE,true);
-            number.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
-            number.setPadding(dp(5),0,0,0);
-            row.addView(number);
+        Badge badge=new Badge(getContext(),name);
+        row.addView(badge,d(23),d(23));
+        if(!url.isEmpty())posters.load(url,badge);
+        TextView team=compactLabel(getContext(),name.trim(),17,WHITE,true);
+        team.setPadding(d(8),0,0,0);
+        team.setShadowLayer(d(4),0,1,0xaa000000);
+        row.addView(team,new LinearLayout.LayoutParams(0,-2,1));
+        if(!score.isEmpty()){
+            TextView n=compactLabel(getContext(),score,19,WHITE,true);
+            n.setGravity(Gravity.CENTER);
+            n.setShadowLayer(d(4),0,1,0xdd000000);
+            points+=score+"|";numbers.add(n);
+            row.addView(n,d(44),-2);
         }
         return row;
     }
-
-    private int dp(int value) { return TvDesign.dp(getContext(),value); }
+    @Override protected void onFocusChanged(boolean focus,int direction,android.graphics.Rect previous){
+        super.onFocusChanged(focus,direction,previous);
+        dot.animate().cancel();
+        dot.setAlpha(1f);
+        if(!TvDesign.motion(getContext()))return;
+        if(focus)pulseDot();
+        if(android.os.Build.VERSION.SDK_INT>=28){
+            setOutlineSpotShadowColor(ACCENT);
+            setOutlineAmbientShadowColor(ACCENT);
+        }
+        setElevation(focus?d(7):0);
+        float scale=focus?1.025f:1;
+        animate().scaleX(scale).scaleY(scale).setDuration(220)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(.9f)).start();
+    }
+    private void pulseDot(){
+        if(!hasFocus()||!isAttachedToWindow())return;
+        dot.animate().alpha(dot.getAlpha()>.7f?.38f:1f).setDuration(850).withEndAction(this::pulseDot).start();
+    }
+    @Override protected void onDetachedFromWindow(){
+        dot.animate().cancel();
+        super.onDetachedFromWindow();
+    }
+    private int d(int px){return dp(getContext(),px);}
 }

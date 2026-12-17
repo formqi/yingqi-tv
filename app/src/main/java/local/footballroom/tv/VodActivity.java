@@ -88,8 +88,7 @@ public final class VodActivity extends Activity {
     }
 
     private void backdrop(View v) {
-        if (BG==android.graphics.Color.BLACK) v.setBackgroundColor(BG);
-        else v.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{SELECTED,BG,BG}));
+        TvDesign.backdrop(v);
     }
 
     private TextView label(String name,int size,int color,boolean bold) {
@@ -101,17 +100,10 @@ public final class VodActivity extends Activity {
         b.setAllCaps(false);
         b.setText(name);
         TvDesign.styleAction(b);
-        b.setTextColor(new android.content.res.ColorStateList(new int[][]{
-                {-android.R.attr.state_enabled},{android.R.attr.state_focused},{android.R.attr.state_selected},{}},
-                new int[]{MUTED,TEXT,ACCENT,TEXT}));
         b.setMinWidth(0); b.setMinimumWidth(0);
         b.setPadding(px(ACTION_INSET),0,px(ACTION_INSET),0);
         b.setSingleLine(true);
-        android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused},surface(this,FOCUS,ACCENT,12,2));
-        bg.addState(new int[]{android.R.attr.state_selected},surface(this,SELECTED,BORDER,12,1));
-        bg.addState(new int[]{},surface(this,PANEL,BORDER,12,1));
-        b.setBackground(bg);
+        TvDesign.pill(b,parent==tabs||parent==filters);
         b.setOnClickListener(v->click.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,px(36));
         lp.rightMargin=px(6);
@@ -174,7 +166,7 @@ public final class VodActivity extends Activity {
                             storage.execute(()->{
                                 long left=VodPosters.storage(getCacheDir(),true);
                                 runOnUiThread(()->{
-                                    if (!isDestroyed()) Toast.makeText(this,left==0?"已清除影视缓存":"部分海报仍在使用",Toast.LENGTH_SHORT).show();
+                                    if (!isDestroyed()) UiFeedback.show(this,left==0?"已清除影视缓存":"部分海报仍在使用",2600);
                                 });
                             });
                         }).show();
@@ -245,11 +237,10 @@ public final class VodActivity extends Activity {
     private final Runnable rotate=new Runnable(){
         public void run(){
             if (isDestroyed()) return;
-            if (feature.isShown()&&!feature.hasFocus()&&hasWindowFocus()&&detailPage==null){
+            if (feature.isShown()&&!feature.hasFocus()&&!discovery.hasFocus()&&!continueRow.hasFocus()&&hasWindowFocus()&&detailPage==null){
                 slide=(slide+1)%6;
                 updateFeature();
-                feature.setAlpha(.65f);
-                feature.animate().alpha(1f).setDuration(380).start();
+
             }
             main.postDelayed(this,8000);
         }
@@ -260,31 +251,77 @@ public final class VodActivity extends Activity {
             JSONObject row=history.entries.get(f.key());
             int percent=VodShelf.progress(row);
             String extra=percent==0?clock(row.optLong("ms")):percent+"%";
-            Button b=chip(continueRow,f.title+"  "+row.optString("label")+" · "+extra,()->open(f));
-            b.setMaxWidth(px(270));
-            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout card=box(false);
+            card.setFocusable(true);
+            card.setOnClickListener(v->open(f));
+            card.setBackground(selectable(this,14));
+            card.setPadding(px(6),px(5),px(9),px(5));
+            ImageView cover=new ImageView(this);
+            cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            card.addView(cover,px(32),px(46));
+            poster(cover,f);
+            LinearLayout caption=box(true);
+            caption.setPadding(px(8),0,0,0);
+            TextView title=label(f.title,14,TEXT,true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+            card.setOnFocusChangeListener((v,on)->{
+                title.setSelected(on);
+                if(on)spotlight(f);
+            });
+            caption.addView(title,-1,px(21));
+            caption.addView(label(row.optString("label")+" · "+extra,11,MUTED,false),-1,px(18));
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x44ffffff));
+            bar.setProgress(percent);
+            caption.addView(bar,-1,px(5));
+            card.addView(caption,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout.LayoutParams space=new LinearLayout.LayoutParams(px(198),px(58));
+            space.rightMargin=px(8);
+            continueRow.addView(card,space);
             if(continueRow.getChildCount()>=10) break;
         }
     }
 
     private void tint(ImageView target,android.graphics.Bitmap bitmap){
-        if(bitmap==null||BG==android.graphics.Color.BLACK)return;
-        View panel=target==thumbnail?feature:target==detailCover?detailPage:null;
-        if(panel==null)return;
+        if(bitmap==null)return;
+        if(target==thumbnail&&banner.getDrawable()!=null)return;
+        View panel=(target==thumbnail||target==banner)?feature:target==detailCover?detailPage:null;
+        if(panel==null||(panel!=feature&&BG==android.graphics.Color.BLACK))return;
         int r=0,g=0,b=0;
         for(int i=1;i<=5;i++)for(int j=1;j<=5;j++){
             int c=bitmap.getPixel(bitmap.getWidth()*i/6,bitmap.getHeight()*j/6);
             r+=android.graphics.Color.red(c);g+=android.graphics.Color.green(c);b+=android.graphics.Color.blue(c);
         }
         int tone=android.graphics.Color.rgb(r/65,g/65,b/65);
-        PosterBackdrop art=new PosterBackdrop(bitmap,panel==feature?px(15):0);
+        if(panel==feature){
+            // A tiny colour field keeps printed poster titles out of the banner.
+            boolean wide=bitmap.getWidth()>bitmap.getHeight();
+            android.graphics.Bitmap soft=wide?bitmap:android.graphics.Bitmap.createScaledBitmap(bitmap,14,10,true);
+            GradientDrawable shade=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{tone,(tone&0xffffff)|0xdc000000,0x56111218,0x97111218});
+            shade.setCornerRadius(px(19));
+            shade.setStroke(1,0x27ffffff);
+            PosterBackdrop art=new PosterBackdrop(soft,px(19));
+            TvDesign.dissolve(panel,new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{art,shade}));
+            TvDesign.atmosphere(page,soft,tone);
+            return;
+        }
+        PosterBackdrop art=new PosterBackdrop(bitmap,0);
         GradientDrawable shade=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{tone,(tone&0xffffff)|0xe0000000,(BG&0xffffff)|(panel==feature?0x65000000:0xda000000),BG});
-        if(panel==feature)shade.setCornerRadius(px(15));
+                new int[]{tone,(tone&0xffffff)|0xe0000000,(BG&0xffffff)|0xda000000,BG});
         panel.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{art,shade}));
     }
     private String detailScore="";
     private ImageView detailCover;
+    private int affinity(Film base,Film item){
+        int points=!base.director.isEmpty()&&base.director.equals(item.director)?5:0;
+        for(String actor:base.cast.split("[,，、/]")){
+            if(actor.trim().length()>1&&item.cast.contains(actor.trim())){points+=3;break;}
+        }
+        if(!base.region.isEmpty()&&base.region.equals(item.region))points++;
+        return points;
+    }
     private void related(Film base){
         List<Film> choices=new ArrayList<>();
         for(List<Film> group:grouped.values()){
@@ -292,10 +329,11 @@ public final class VodActivity extends Activity {
             if(!f.title.equals(base.title)&&category(f.type).equals(category(base.type)))choices.add(f);
         }
         heat.sort(choices);
+        Collections.sort(choices,(a,b)->Integer.compare(affinity(base,b),affinity(base,a)));
         if(choices.isEmpty())for(Film item:data(category(base.type)).films)if(!item.title.equals(base.title))choices.add(item);
-        if(choices.isEmpty()){Toast.makeText(this,"暂无同类推荐",Toast.LENGTH_SHORT).show();return;}
+        if(choices.isEmpty()){UiFeedback.show(this,"暂无同类推荐",2600);return;}
         List<String> titles=new ArrayList<>();
-        for(Film f:choices){titles.add(f.title+"   "+f.year+"   "+f.type);if(titles.size()==16)break;}
+        for(Film f:choices){titles.add(f.title+"   "+f.year+"   "+f.type+(f.score.isEmpty()?"":"   ★ "+f.score));if(titles.size()==16)break;}
         new YingqiDialog.Builder(this).setTitle("相关推荐").setItems(titles.toArray(new String[0]),(d,i)->open(choices.get(i))).show();
     }
 
@@ -346,26 +384,28 @@ public final class VodActivity extends Activity {
         header.addView(mark,px(33),px(33));
         header.addView(label("  影视    ",23,TEXT,true));
         tabs=box(false);
+        TvDesign.island(tabs);
         chip(tabs,"发现",()->search(""));
         chip(tabs,"热门",()->popular(false,0));
         shelf=chip(tabs,"我的收藏",()->library(1));
         chip(tabs,"观看历史",()->library(2));
         header.addView(tabs);
         gap(header);
-        chip(header,"搜索影片",()->prompt(false));
+        TvDesign.icon(chip(header,"搜索影片",()->prompt(false)),R.drawable.nav_search);
         chip(header,"片源管理",this::manage);
         chip(header,"返回",this::finish);
-        page.addView(strip(header),-1,px(44));
+        page.addView(strip(header),-1,px(52));
 
         filters=box(false);
         for (String name:new String[]{"全部","电影","剧集","综艺","动漫","短剧","纪录"}) {
-            chip(filters,name,()->{category=name; filter=new VodLibrary(); localMovies=false; if (chart()) loadChart(name,false); render(true);});
+            chip(filters,name,()->{browseAll=false;category=name; filter=new VodLibrary(); localMovies=false; if (chart()) loadChart(name,false); render(true);});
         }
         gap(filters);
         filterButton=chip(filters,"筛选",this::filterDialog);
+        TvDesign.icon(filterButton,R.drawable.nav_filter);
         checkNow=chip(filters,"检查更新",()->{
             checkSubscriptions(true);
-            Toast.makeText(this,checking.isEmpty()?"没有可检查的剧集":"正在检查 "+checking.size()+" 部收藏",Toast.LENGTH_SHORT).show();
+            UiFeedback.show(this,checking.isEmpty()?"没有可检查的剧集":"正在检查 "+checking.size()+" 部收藏",2600);
         });
         updateFilter=chip(filters,"只看更新",()->{updatesOnly=!updatesOnly; render(true);});
         movieOrder=chip(filters,"片源更新",()->{localMovies=!localMovies;render(true);});
@@ -376,41 +416,77 @@ public final class VodActivity extends Activity {
         page.addView(strip(filters),-1,px(50));
         feature=box(false);
         feature.setBackground(surface(this,SELECTED,BORDER,14,1));
-        feature.setPadding(px(7),px(4),px(4),px(4));
+        feature.setPadding(px(23),px(7),px(22),px(7));
+        banner=new ImageView(this);
         thumbnail=new ImageView(this);
         thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        int height=Math.min(124,Math.max(66,getResources().getConfiguration().screenHeightDp/5));
-        feature.addView(thumbnail,px((height-8)*7/10),px(height-8));
-        featured=chip(feature,"热门推荐",()->{if (highlight!=null) open(highlight);});
-        featured.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-        featured.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        featured.setTextSize(18);
-        featured.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        featured.setBackground(TvDesign.heroButton(this));
-        LinearLayout.LayoutParams heroParams=(LinearLayout.LayoutParams)featured.getLayoutParams();
-        heroParams.width=0; heroParams.weight=1; heroParams.height=px(height-14); heroParams.leftMargin=px(8);
-        chip(feature,"换一部",()->{slide=(slide+1)%6;updateFeature();});
+        int screenHeight=getResources().getConfiguration().screenHeightDp;
+        int height=Math.max(112,Math.min(204,screenHeight-398));
+        LinearLayout copy=box(true);
+        copy.setGravity(Gravity.CENTER_VERTICAL);
+        heroCaption=label("热门推荐",12,WHITE,true);
+        heroName=label("正在载入推荐",height>=135?25:19,WHITE,true);
+        heroStory=label("",13,0xffdedee5,false);
+        copy.addView(heroCaption,-1,px(18));
+        copy.addView(heroName,-1,px(height>=135?36:29));
+        copy.addView(heroStory,-1,px(22));
+        heroStory.setVisibility(View.GONE);
+        LinearLayout heroActions=box(false);
+        featured=chip(heroActions,"播放",()->{if(highlight!=null)playFeature();});
+        TvDesign.icon(featured,R.drawable.ctrl_play);
+        featured.setSelected(true);
+        featured.setEnabled(false);
+        chip(heroActions,"详情",()->{if(highlight!=null)open(highlight);});
+        chip(heroActions,"换一部",()->{slide++;updateFeature();});
+        copy.addView(strip(heroActions),-1,px(46));
+        feature.addView(copy,new LinearLayout.LayoutParams(0,-1,1));
+        indicators=box(false);
+        feature.addView(indicators);
+        for(int i=0;i<6;i++){
+            View dot=new View(this);
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(px(6),px(6));
+            size.rightMargin=px(7);
+            indicators.addView(dot,size);
+        }
+        thumbnail.setBackground(surface(this,PANEL,0,11,0));
+        thumbnail.setClipToOutline(true);
+        thumbnail.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        thumbnail.setElevation(px(7));
+        LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(px((height-18)*7/10),px(height-18));
+        coverParams.leftMargin=px(16);
+        feature.addView(thumbnail,coverParams);
         page.addView(feature,-1,px(height));
         continueRow=box(false);
         LinearLayout recentBar=box(false);
         recentBar.addView(label("继续观看   ",14,ACCENT,true));
         recentBar.addView(strip(continueRow),new LinearLayout.LayoutParams(0,-1,1));
         continueScroll=recentBar;
-        page.addView(recentBar,-1,px(44));
+        page.addView(recentBar,-1,px(66));
         readRecent();
         LinearLayout section=box(false);
         status=label("",16,TEXT,true);
         counter=label("",12,MUTED,false);
         section.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         section.addView(counter);
-        page.addView(section,-1,px(34));
-        grid=new GridView(this);
+        page.addView(section,-1,px(30));
+        discovery=new ScrollView(this);
+        discovery.setVerticalScrollBarEnabled(false);
+        rails=box(true);
+        discovery.addView(rails);
+        discovery.setVisibility(View.GONE);
+        page.addView(discovery,new LinearLayout.LayoutParams(-1,0,1));
+        grid=new GridView(this){
+            @Override protected void onMeasure(int w,int h){
+                gridHeight=MeasureSpec.getSize(h);
+                super.onMeasure(w,h);
+            }
+        };
         int width=getResources().getConfiguration().screenWidthDp;
-        columns=Math.max(3,Math.min(8,(width-30)/143));
+        columns=Math.max(2,Math.min(10,(width-30)/126));
         grid.setNumColumns(columns);
         grid.setHorizontalSpacing(px(8));
         grid.setVerticalSpacing(px(9));
-        grid.setPadding(0,px(4),0,px(16));
+        grid.setPadding(0,px(4),0,px(4));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
         grid.setVerticalScrollBarEnabled(false);
@@ -429,40 +505,49 @@ public final class VodActivity extends Activity {
         grid.setAdapter(cards);
         page.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(page);
+        TvDesign.enter(page);
         search("");
         if (!getResources().getBoolean(R.bool.mobile_app)) tabs.getChildAt(0).requestFocus();
     }
 
+    private int gridHeight;
     private class Card extends LinearLayout {
+        int rowHeight;
         final ProgressBar progress=new ProgressBar(VodActivity.this,null,android.R.attr.progressBarStyleHorizontal);
-        final ImageView image=new ImageView(VodActivity.this);
+        final ImageView image=new ImageView(VodActivity.this){
+            @Override public void setImageBitmap(android.graphics.Bitmap bitmap){
+                super.setImageBitmap(bitmap);
+                if(fallback!=null)fallback.setTextColor(bitmap==null?TEXT:android.graphics.Color.TRANSPARENT);
+            }
+        };
         final TextView name=label("",15,TEXT,true),meta=label("",12,MUTED,false);
         final TextView badge=label("",11,TEXT,true),stamp=label("",11,TEXT,true);
         final TextView fallback=text(VodActivity.this,"",19,TEXT);
+        final FrameLayout cover=new FrameLayout(VodActivity.this);
         Card() {
             super(VodActivity.this);
             setOrientation(VERTICAL);
             setPadding(px(5),px(5),px(5),px(6));
             android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
-            bg.addState(new int[]{android.R.attr.state_selected},surface(getContext(),FOCUS,ACCENT,14,3));
-            bg.addState(new int[]{android.R.attr.state_pressed},surface(getContext(),FOCUS,ACCENT,14,3));
-            bg.addState(new int[]{},surface(getContext(),PANEL,0,14,0));
+            bg.addState(new int[]{android.R.attr.state_selected},surface(getContext(),SELECTED,WHITE,17,3));
+            bg.addState(new int[]{android.R.attr.state_pressed},surface(getContext(),SELECTED,WHITE,17,3));
+            bg.addState(new int[]{},surface(getContext(),0,0,17,0));
             setBackground(bg);
-            FrameLayout cover=new FrameLayout(getContext());
+
             cover.setBackground(surface(getContext(),PANEL,0,10,0));
             cover.setClipToOutline(true);
             fallback.setGravity(Gravity.CENTER);
             fallback.setPadding(px(12),0,px(12),0);
             fallback.setMaxLines(3);
             cover.addView(fallback,-1,-1);
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             cover.addView(image,-1,-1);
             View shade=new View(getContext());
             shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xe0080710,0x00080710}));
             cover.addView(shade,new FrameLayout.LayoutParams(-1,px(56),Gravity.BOTTOM));
             stamp.setPadding(px(8),0,px(8),px(7));
             cover.addView(stamp,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-            badge.setBackground(surface(getContext(),SELECTED,0,7,0));
+            badge.setBackground(surface(getContext(),0xcc17171c,0,9,0));
             badge.setPadding(px(7),px(3),px(7),px(3));
             FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
             lp.setMargins(px(6),px(6),px(6),0);
@@ -470,29 +555,55 @@ public final class VodActivity extends Activity {
             progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
             progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x60ffffff));
             cover.addView(progress,new FrameLayout.LayoutParams(-1,px(5),Gravity.BOTTOM));
-            int w=(getResources().getConfiguration().screenWidthDp-40-8*(columns-1))/columns-10;
-            addView(cover,-1,px(Math.round(w*1.38f)));
+            addView(cover,-1,px(144));
             name.setGravity(Gravity.CENTER_VERTICAL);
-            name.setPadding(px(4),0,px(4),0);
-            meta.setPadding(px(4),0,px(4),0);
-            addView(name,-1,px(29));
-            addView(meta,-1,px(17));
+            name.setPadding(px(3),0,px(3),0);
+            name.setSingleLine(false);
+            name.setMaxLines(2);
+            meta.setPadding(px(3),0,px(3),0);
+            // Chinese fallback fonts can have taller lines than the default Latin metrics.
+            name.setText("映栖台\n第十季");
+            name.measure(MeasureSpec.makeMeasureSpec(px(180),MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+            addView(name,-1,Math.max(px(45),name.getMeasuredHeight()+px(3)));
+            name.setText("");
+            addView(meta,-1,meta.getLineHeight()+px(3));
+        }
+        @Override protected void onMeasure(int width,int height){
+            int textHeight=name.getLayoutParams().height+meta.getLayoutParams().height;
+            int ideal=Math.round((MeasureSpec.getSize(width)-px(10))*1.42f);
+            cover.getLayoutParams().height=rowHeight>0?Math.max(px(54),rowHeight-textHeight-px(15)):PosterLayout.coverHeight(gridHeight,ideal,textHeight,getResources().getDisplayMetrics().density);
+            super.onMeasure(width,height);
+        }
+        private void titleMode(boolean focused){
+            boolean scroll=focused&&name.getPaint().measureText(name.getText().toString())>
+                    Math.max(px(60),getMeasuredWidth()-px(20))*1.85f;
+            name.setSingleLine(scroll);
+            name.setMaxLines(scroll?1:2);
+            name.setEllipsize(scroll?android.text.TextUtils.TruncateAt.MARQUEE:android.text.TextUtils.TruncateAt.END);
+            name.setMarqueeRepeatLimit(-1);
+            name.setSelected(focused);
         }
         @Override public void setSelected(boolean selected) {
             boolean changed=selected!=isSelected();
             super.setSelected(selected);
+            if(changed)titleMode(selected);
             if (changed && !lowMemory()) {
-                float scale=selected?1.035f:1f;
+                float scale=selected?1.018f:1f;
                 animate().scaleX(scale).scaleY(scale).setDuration(145).start();
             }
         }
         void bind(Film f) {
             name.setText(f.title);
+            setContentDescription(f.title+" "+f.meta+" "+f.remark);
+            if(isSelected())titleMode(true);
             fallback.setText(f.title);
+            fallback.setTextColor(image.getDrawable()==null?TEXT:android.graphics.Color.TRANSPARENT);
             int[] tones={0xff593a65,0xff33556a,0xff80424c,0xff325e56,0xff795636};
             fallback.setBackground(new GradientDrawable(GradientDrawable.Orientation.TR_BL,
                     new int[]{tones[Math.abs(f.title.hashCode()%tones.length)],PANEL}));
-            meta.setText(f.meta);
+            String concise=f.year.isEmpty()?category(f.type):f.year+" · "+category(f.type);
+            meta.setText(f.score.isEmpty()?concise:"★ "+f.score+"   "+f.year);
             JSONObject seen=history.entries.get(f.key());
             int percent=VodShelf.progress(seen);
             progress.setVisibility(percent==0?GONE:VISIBLE);
@@ -653,27 +764,148 @@ public final class VodActivity extends Activity {
         checkSubscriptions();
     }
 
-    private LinearLayout feature;
+    private LinearLayout feature,indicators,rails;
+    private ScrollView discovery;
+    private TextView heroName,heroCaption,heroStory;
+    private View returnPoster;
+    private boolean browseAll;
+    private String railKey="",railHeading="";
+    private boolean discovering(){
+        return mode==0&&keyword.isEmpty()&&category.equals("全部")&&!filter.active()&&!browseAll;
+    }
+    private void spotlight(Film film){
+        if(film==null||!discovering()||feature.getVisibility()!=View.VISIBLE)return;
+        Film details=film;
+        for(List<Film> group:grouped.values()){
+            Film candidate=group.get(0);
+            if(VodChoice.matches(film,candidate)&&!candidate.summary.isEmpty()){details=candidate;break;}
+        }
+        String caption=category(film.type)+(details.year.isEmpty()?"":"    ·    "+details.year)
+                +(film.score.isEmpty()?"":"    ★ "+film.score);
+        heroName.setText(film.title);
+        heroCaption.setText(caption);
+        String blurb=details.summary.isEmpty()?details.cast.isEmpty()?details.remark:details.cast:details.summary;
+        heroStory.setText(blurb);
+        heroStory.setVisibility(blurb.isEmpty()||feature.getLayoutParams().height<px(135)?View.GONE:View.VISIBLE);
+        featured.setText(history.entries.containsKey(film.key())?"继续观看":"播放");
+        indicators.setVisibility(discovery.hasFocus()||continueRow.hasFocus()?View.GONE:
+                getResources().getConfiguration().screenWidthDp>540?View.VISIBLE:View.GONE);
+        if(highlight==film)return;
+        highlight=film;
+        String wide=film.banner.isEmpty()?details.banner:film.banner;
+        tryPoster(banner,secure(wide)?Collections.singletonList(wide):Collections.emptyList());
+        poster(thumbnail,film);
+        if(thumbnail.getDrawable()==null&&banner.getDrawable()==null)
+            TvDesign.dissolve(feature,surface(this,SELECTED,BORDER,19,1));
+    }
+
+    private final Runnable rebuildRails=()->{
+        if(!isDestroyed()&&detailPage==null&&discovery.isShown()&&!discovery.hasFocus()){
+            railKey="";
+            renderRails(false);
+        }
+    };
+    private void renderRails(boolean reset){
+        boolean show=discovering()&&!visible.isEmpty()&&getResources().getConfiguration().screenHeightDp>=450;
+        grid.setVisibility(show?View.GONE:View.VISIBLE);
+        discovery.setVisibility(show?View.VISIBLE:View.GONE);
+        if(!show){
+            railKey="";returnPoster=null;
+            if(rails.getChildCount()>0){rails.removeAllViews();TvDesign.backdrop(page);}
+            return;
+        }
+        if(!reset&&discovery.hasFocus()){
+            if(!railHeading.isEmpty())status.setText(railHeading);
+            return;
+        }
+        if(!reset&&pending>0&&rails.getChildCount()>0&&!railKey.isEmpty()){
+            main.removeCallbacks(rebuildRails);
+            main.postDelayed(rebuildRails,480);
+            return;
+        }
+        int width=getResources().getConfiguration().screenWidthDp;
+        int count=Math.max(2,Math.min(10,(width-36)/122));
+        int w=(width-40)/count;
+        int available=getResources().getConfiguration().screenHeightDp-114-30-
+                Math.round(feature.getLayoutParams().height/getResources().getDisplayMetrics().density)
+                -(continueScroll.getVisibility()==View.VISIBLE?66:0);
+        int h=Math.max(148,Math.min(256,available-2));
+        Map<String,List<Film>> rows=new LinkedHashMap<>();
+        rows.put("近期热门",new ArrayList<>());
+        for(Film film:visible){
+            if(rows.get("近期热门").size()<14)rows.get("近期热门").add(film);
+            String type=category(film.type);
+            if(!rows.containsKey(type))rows.put(type,new ArrayList<>());
+            if(rows.get(type).size()<14)rows.get(type).add(film);
+        }
+        StringBuilder key=new StringBuilder().append(h);
+        for(List<Film> row:rows.values())for(Film f:row)key.append('|').append(f.key()).append(f.poster);
+        if(!reset&&railKey.equals(key.toString()))return;
+        railKey=key.toString();
+        rails.removeAllViews();
+        int number=0;
+        for(Map.Entry<String,List<Film>> section:rows.entrySet()){
+            if(number>=(lowMemory()?2:4)||number>0&&section.getValue().size()<2)continue;
+            if(number++>0)rails.addView(label(section.getKey(),16,TEXT,true),-1,px(30));
+            LinearLayout track=box(false);
+            track.setClipChildren(false);
+            for(Film f:section.getValue()){
+                Card tile=new Card();
+                tile.rowHeight=px(h);
+                tile.setFocusable(true);
+                tile.bind(f);
+                tile.setOnFocusChangeListener((v,on)->{
+                    tile.setSelected(on);
+                    if(on){
+                        railHeading=section.getKey();
+                        status.setText(railHeading);
+                        v.postDelayed(()->{if(v.hasFocus()&&v.isAttachedToWindow())spotlight(f);},120);
+                    }
+                });
+                tile.setOnClickListener(v->{returnPoster=v;open(f);});
+                track.addView(tile,px(w),px(h));
+            }
+            chip(track,"浏览全部",()->{
+                String kind=section.getKey();
+                if(kind.equals("近期热门")||kind.equals("其他"))browseAll=true;
+                else{category=kind;localMovies=false;if(chart())loadChart(kind,false);}
+                render(true);grid.requestFocus();
+            });
+            rails.addView(strip(track),-1,px(h));
+        }
+        discovery.scrollTo(0,0);
+    }
+
     private Button featured,shelf;
-    private ImageView thumbnail;
+    private ImageView thumbnail,banner;
     private Film highlight,recent;
 
     private void updateFeature() {
         int updates=saved.updateCount(sources);
         shelf.setText(updates==0?"我的收藏":"我的收藏 · "+updates+" 新");
-        boolean home=mode==0&&keyword.isEmpty()&&category.equals("全部")&&!filter.active();
-        feature.setVisibility(home?View.VISIBLE:View.GONE);
-        continueScroll.setVisibility(home&&recent!=null?View.VISIBLE:View.GONE);
-        if (!home) return;
+        boolean home=discovering();
+        int screenHeight=getResources().getConfiguration().screenHeightDp;
+        feature.setVisibility(home&&screenHeight>=450?View.VISIBLE:View.GONE);
+        continueScroll.setVisibility(home&&recent!=null&&screenHeight>=375?View.VISIBLE:View.GONE);
+        if (!home){highlight=null;return;}
         List<Film> movies=data("电影").films;
-        Film first=movies.isEmpty()?(visible.isEmpty()?null:visible.get(0)):movies.get(slide%movies.size());
-        if (sources.isEmpty()) first=null;
-        if (first!=highlight) {
-            highlight=first;
-            if (first!=null) poster(thumbnail,first); else tryPoster(thumbnail,Collections.emptyList());
-        }
+        if(movies.isEmpty())movies=visible;
+        slide=movies.isEmpty()?0:slide%Math.min(6,movies.size());
+        Film first=movies.isEmpty()||sources.isEmpty()?null:movies.get(slide);
         featured.setEnabled(first!=null);
-        featured.setText(first==null?(sources.isEmpty()?"请先启用片源":"正在载入推荐"):(movies.isEmpty()?"新上架   ":"热门推荐   ")+first.title);
+        if(first==null){
+            highlight=null;
+            heroName.setText(sources.isEmpty()?"请先启用片源":"正在载入推荐");
+            heroStory.setVisibility(View.GONE);
+            tryPoster(thumbnail,Collections.emptyList());
+            tryPoster(banner,Collections.emptyList());
+        }else if(!discovery.hasFocus()&&!continueRow.hasFocus())spotlight(first);
+        indicators.setVisibility(!discovery.hasFocus()&&!continueRow.hasFocus()&&movies.size()>1 && getResources().getConfiguration().screenWidthDp>540?View.VISIBLE:View.GONE);
+        for(int i=0;i<6;i++){
+            View dot=indicators.getChildAt(i);
+            dot.setVisibility(i<movies.size()?View.VISIBLE:View.GONE);
+            dot.setBackground(surface(this,i==slide?WHITE:0x55ffffff,0,4,0));
+        }
     }
 
     private void readRecent() {
@@ -885,11 +1117,19 @@ public final class VodActivity extends Activity {
         EditText field=new EditText(this);
         field.setSingleLine();
         field.setHint(hint);
+        boolean searching=title.equals("搜索片名");
+        if(searching)TvDesign.searchField(field);
         YingqiDialog dialog=new YingqiDialog.Builder(this).setTitle(title).setView(field)
-                .setPositiveButton("确定",(d,p)->{
+                .setPositiveButton(searching?"搜索":"确定",(d,p)->{
                     String value=field.getText().toString().trim();
                     if (!value.isEmpty()) submit.accept(value);
                 }).setNegativeButton("取消",null).setNeutralButton("手机输入",null).show();
+        if(searching)field.requestFocus();
+        if(searching)field.setOnEditorActionListener((v,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+            return true;
+        });
         dialog.getButton(-3).setOnClickListener(v->pair(field,title));
     }
 
@@ -910,7 +1150,7 @@ public final class VodActivity extends Activity {
             code.postDelayed(box::dismiss,300000);
         } catch (Exception ex) {
             stopInput();
-            Toast.makeText(this,"请检查局域网连接",Toast.LENGTH_SHORT).show();
+            UiFeedback.show(this,"请检查局域网连接",2600);
         }
     }
 
@@ -984,6 +1224,7 @@ public final class VodActivity extends Activity {
     }
 
     private void search(String term) {
+        browseAll=false;
         mode=0;
         filter=new VodLibrary();
         localMovies=false;
@@ -1102,8 +1343,8 @@ public final class VodActivity extends Activity {
             }
             if (category.equals("全部")||category.equals(category(f.type))) visible.add(f);
         }
-        boolean discovery=!filter.needsDetails()&&mode==0&&category.equals("全部")&&keyword.isEmpty();
-        if (discovery && !sources.isEmpty()) {
+        boolean includeRankings=!filter.needsDetails()&&mode==0&&category.equals("全部")&&keyword.isEmpty();
+        if (includeRankings && !sources.isEmpty()) {
             Set<String> listed=new HashSet<>();
             for (Film f:visible) listed.add(f.title+"|"+category(f.type));
             for (String kind:new String[]{"电影","剧集"}) {
@@ -1146,6 +1387,8 @@ public final class VodActivity extends Activity {
             more.setText(active.loading?"加载中":active.end?"已到底":active.films.isEmpty()?"重试":"加载更多");
             more.setEnabled(!active.loading&&!active.end);
         }
+        renderRails(reset);
+        if(reset&&grid.isAttachedToWindow())TvDesign.enter(discovery.isShown()?discovery:grid);
         cards.notifyDataSetChanged();
         if (!reset && focused!=null && focused.source==VodHeat.CHART && !visible.contains(focused)) {
             for (Film item:visible) if (VodChoice.matches(focused,item)) {
@@ -1184,7 +1427,16 @@ public final class VodActivity extends Activity {
     private boolean choosing;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
 
+    private boolean playOnMatch;
+    private void playFeature(){
+        Film pick=highlight;
+        open(pick);
+        playOnMatch=true;
+        if(!routes.isEmpty()&&start.isEnabled()){playOnMatch=false;resumeSelected();}
+    }
     private void open(Film f) {
+        if(!discovery.hasFocus())returnPoster=null;
+        playOnMatch=false;
         detailScore=f.score;
         int id=++lookupId;
         options.clear();
@@ -1219,7 +1471,11 @@ public final class VodActivity extends Activity {
                     }
                     if (match==null || id!=lookupId) return;
                     List<Line> found=json==null?Collections.emptyList():lines(json,match.id);
-                    if (found.isEmpty()) found=lines(fetch(query(source,"ids",match.id)),match.id);
+                    if (found.isEmpty()) {
+                        String details=fetch(query(source,"ids",match.id));
+                        found=lines(details,match.id);
+                        for(Film full:films(source,details))if(full.id.equals(match.id)){match=full;break;}
+                    }
                     if (found.isEmpty()) return;
                     Film film=match;
                     List<Line> routesFound=found;
@@ -1284,6 +1540,19 @@ public final class VodActivity extends Activity {
         }
         for (VodChoice choice:options) if (!choice.film.year.equals(best.film.year)) {
             info.setText("发现不同年份的同名作品，请手动选择");
+            start.setText("选择版本");
+            start.setEnabled(true);
+            start.setOnClickListener(v->{
+                List<VodChoice> versions=new ArrayList<>(options);
+                List<String> names=new ArrayList<>();
+                for(VodChoice option:versions)names.add(option.film.title+"   "+
+                        (option.film.year.isEmpty()?"年份未知":option.film.year)+"   "+option.film.source.name);
+                new YingqiDialog.Builder(this).setTitle("选择版本").setItems(names.toArray(new String[0]),(d,n)->{
+                    VodChoice chosen=versions.get(n);
+                    openLine=chosen.index;
+                    showDetail(chosen.film);
+                }).show();
+            });
             return;
         }
         openLine=best.index;
@@ -1321,10 +1590,15 @@ public final class VodActivity extends Activity {
         detailPage.addView(pane,new LinearLayout.LayoutParams(0,-1,1));
         if(detailScore.isEmpty())detailScore=f.score;
         TextView heading=label(f.title,24,TEXT,true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        heading.setSelected(true);
         heading.setOnClickListener(v->castDetails(f));
         pane.addView(heading,-1,px(38));
         pane.addView(label(f.meta+"    "+f.remark+(detailScore.isEmpty()?"":"   ★ "+detailScore)+(f.director.isEmpty()?"":"   导演 "+f.director),14,ACCENT,false),-1,px(24));
-        if (getResources().getConfiguration().screenHeightDp>=400 && !f.cast.isEmpty()) pane.addView(label("主演   "+f.cast,13,MUTED,false),-1,px(22));
+        TextView castLine=label("",13,MUTED,false);
+        if(getResources().getConfiguration().screenHeightDp>=400)pane.addView(castLine,-1,px(22));
+        castLine.setVisibility(f.cast.isEmpty()?View.GONE:View.VISIBLE);
+        castLine.setText("主演   "+f.cast);
         TextView bio=text(this,f.summary.isEmpty()?"暂无简介":f.summary,13,MUTED);
         bio.setMaxLines(2);
         bio.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1362,6 +1636,7 @@ public final class VodActivity extends Activity {
         episodes.setOnItemClickListener((parent,v,i,id)->play(f,line,reversed?line.urls.size()-1-i:i,0));
         pane.addView(episodes,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(detailPage);
+        TvDesign.enter(detailPage);
         if (f.source==VodHeat.CHART) {
             start.setText("匹配中");
             info.setText("正在查找同名影片并检测线路…");
@@ -1379,7 +1654,20 @@ public final class VodActivity extends Activity {
         lookup.execute(()->{
             try {
                 long begin=android.os.SystemClock.elapsedRealtime();
-                List<Line> found=knownLines(f);
+                String details=fetch(query(f.source,"ids",f.id));
+                List<Line> found=lines(details,f.id);
+                for(Film richer:films(f.source,details))if(f.id.equals(richer.id)){
+                    runOnUiThread(()->{
+                        if(detailToken!=token)return;
+                        if(!richer.cast.isEmpty()){
+                            castLine.setVisibility(View.VISIBLE);
+                            castLine.setText("主演   "+richer.cast);
+                            heading.setOnClickListener(v->castDetails(richer));
+                        }
+                        if(!richer.summary.isEmpty())bio.setText(richer.summary);
+                    });
+                    break;
+                }
                 long elapsed=android.os.SystemClock.elapsedRealtime()-begin;
                 runOnUiThread(()->{
                     if (detailToken!=token) return;
@@ -1414,6 +1702,9 @@ public final class VodActivity extends Activity {
         });
         selectLine(Math.min(openLine,routes.size()-1)); openLine=0;
         if (save.hasFocus()) start.requestFocus();
+        if(playOnMatch&&player==null&&hasWindowFocus()&&start.isEnabled()){
+            playOnMatch=false;resumeSelected();
+        }
     }
 
     private void unavailable() {
@@ -1466,10 +1757,67 @@ public final class VodActivity extends Activity {
     private void side(YingqiDialog dialog) {
         dialog.show();
         Window window=dialog.getWindow();
-        window.setGravity(Gravity.END);
+        window.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         window.setLayout(Math.min(px(420),getResources().getDisplayMetrics().widthPixels*2/3),-1);
-        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        TvDesign.frost(window,25);
         window.setDimAmount(0.15f);
+        TvDesign.slideIn(window,px(14));
+    }
+
+    private final class EpisodeRow extends LinearLayout implements Checkable {
+        final ImageView shot=new ImageView(VodActivity.this);
+        final TextView caption=label("",15,TEXT,true);
+        final TextView percent=label("",12,MUTED,false);
+        final ProgressBar bar=new ProgressBar(VodActivity.this,null,android.R.attr.progressBarStyleHorizontal);
+        boolean checked;
+        int index;
+        EpisodeRow(){
+            super(VodActivity.this);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(px(8),px(6),px(14),px(6));
+            setLayoutParams(new AbsListView.LayoutParams(-1,px(65)));
+            shot.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            shot.setBackground(surface(getContext(),PANEL,0,9,0));
+            shot.setClipToOutline(true);
+            addView(shot,px(86),px(49));
+            LinearLayout copy=box(true);
+            copy.setGravity(Gravity.CENTER_VERTICAL);
+            copy.setPadding(px(12),0,px(10),0);
+            copy.addView(caption,-1,px(26));
+            copy.addView(bar,-1,px(7));
+            addView(copy,new LinearLayout.LayoutParams(0,-1,1));
+            addView(percent);
+            android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
+            bg.addState(new int[]{android.R.attr.state_selected},surface(getContext(),WHITE,0,16,0));
+            bg.addState(new int[]{android.R.attr.state_activated},surface(getContext(),FOCUS,0,16,0));
+            bg.addState(new int[]{},surface(getContext(),0x15ffffff,0,16,0));
+            setBackground(bg);
+        }
+        @Override public void setChecked(boolean on){checked=on;setActivated(on);colors();}
+        @Override public boolean isChecked(){return checked;}
+        @Override public void toggle(){setChecked(!checked);}
+        @Override public void setSelected(boolean on){super.setSelected(on);colors();}
+        private void colors(){
+            if(caption==null)return;
+            caption.setTextColor(isSelected()?INK:TEXT);
+            percent.setTextColor(isSelected()?INK:checked?WHITE:MUTED);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(isSelected()?FOCUS:WHITE));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(isSelected()?0x22000000:0x42ffffff));
+        }
+        void bind(int i,Film film,Line original,ExoPlayer session){
+            index=i;
+            boolean playing=i==session.getCurrentMediaItemIndex();
+            String name=original.labels.get(i);
+            caption.setText(name);
+            int watched=playing&&session.getDuration()>0?(int)(session.getCurrentPosition()*100/session.getDuration()):history.watched(film,name);
+            percent.setText(playing?"播放中":watched>0?watched+"%":"");
+            bar.setVisibility(watched>0||playing?VISIBLE:GONE);
+            bar.setProgress(watched);
+            poster(shot,film);
+            if(playing)post(()->{
+                if(index==i&&player==session&&isAttachedToWindow())controls.episodeImage(shot,original.urls.get(i),true);
+            });
+        }
     }
 
     private void pickEpisode() {
@@ -1508,11 +1856,28 @@ public final class VodActivity extends Activity {
         Line original=line;
         YingqiDialog dialog=new YingqiDialog.Builder(this).setTitle(current.title+" · "+line.labels.get(at))
                 .setListHeader(header)
-                .setSingleChoiceItems(line.labels.toArray(new String[0]),at,(d,i)->{
+                .customRows().setSingleChoiceItems(new ArrayAdapter<String>(this,0,original.labels){
+                    @Override public View getView(int i,View old,ViewGroup parent){
+                        EpisodeRow row=old instanceof EpisodeRow?(EpisodeRow)old:new EpisodeRow();
+                        row.bind(i,current,original,session);
+                        return row;
+                    }
+                },at,(d,i)->{
                     d.dismiss();
                     if(original==line)go.accept(i);
                 }).create();
         ListView list=dialog.getListView();
+        list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> parent){}
+            public void onItemSelected(AdapterView<?> parent,View v,int i,long id){
+                if(!(v instanceof EpisodeRow)||i==at)return;
+                EpisodeRow row=(EpisodeRow)v;
+                list.postDelayed(()->{
+                    if(dialog.isShowing()&&session==player&&row.index==i&&list.getSelectedView()==row)
+                        controls.episodeImage(row.shot,original.urls.get(i),false);
+                },650);
+            }
+        });
         previous.setOnClickListener(v->{dialog.dismiss();if(original==line)go.accept(at-1);});
         next.setOnClickListener(v->{dialog.dismiss();if(original==line)go.accept(at+1);});
         Button first=next.isEnabled()?next:previous;
@@ -1521,7 +1886,7 @@ public final class VodActivity extends Activity {
             if(shortcuts.hasFocus()&&key==KeyEvent.KEYCODE_DPAD_DOWN){
                 if(event.getRepeatCount()==0){
                     list.requestFocus();
-                    list.setSelectionFromTop(at,at==0?0:px(54));
+                    list.setSelectionFromTop(at,at==0?0:px(70));
                 }
                 return true;
             }
@@ -1540,7 +1905,7 @@ public final class VodActivity extends Activity {
         session.addListener(keepCurrent);
         dialog.setOnDismissListener(d->{if(player==session)session.removeListener(keepCurrent);});
         side(dialog);
-        list.setSelectionFromTop(at,at==0?0:px(54));
+        list.setSelectionFromTop(at,at==0?0:px(70));
         if(multiple) first.requestFocus();
         else list.requestFocus();
     }
@@ -1601,7 +1966,7 @@ public final class VodActivity extends Activity {
                                 dialog.dismiss();
                                 if (session==null) { openLine=n; showDetail(film); return; }
                                 int at=VodShelf.match(route.labels,line.labels.get(session.getCurrentMediaItemIndex()));
-                                if (at<0) { Toast.makeText(this,"未匹配当前集，已保留原线路",Toast.LENGTH_SHORT).show(); return; }
+                                if (at<0) { UiFeedback.show(this,"未匹配当前集，已保留原线路",2600); return; }
                                 long position=session.getCurrentPosition();
                                 boolean resume=session.getPlayWhenReady()||session.getPlayerError()!=null;
                                 checkpoint();
@@ -1652,8 +2017,9 @@ public final class VodActivity extends Activity {
                 t.setGravity(Gravity.CENTER);
                 t.setLayoutParams(new AbsListView.LayoutParams(-1,px(38)));
                 android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
-                bg.addState(new int[]{android.R.attr.state_selected},surface(VodActivity.this,FOCUS,ACCENT,10,2));
-                bg.addState(new int[]{},surface(VodActivity.this,getItem(p).equals(last==null?"":last.optString("label"))?SELECTED:PANEL,BORDER,10,1));
+                bg.addState(new int[]{android.R.attr.state_selected},surface(VodActivity.this,WHITE,0,14,0));
+                bg.addState(new int[]{},surface(VodActivity.this,getItem(p).equals(last==null?"":last.optString("label"))?FOCUS:0x22ffffff,0,14,0));
+                t.setTextColor(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_selected},{}},new int[]{INK,TEXT}));
                 t.setBackground(bg);
                 return t;
             }
@@ -1667,6 +2033,7 @@ public final class VodActivity extends Activity {
     }
 
     private void leaveDetail() {
+        playOnMatch=false;
         detailToken++;
         lookupId++;
         choosing=false;
@@ -1676,6 +2043,12 @@ public final class VodActivity extends Activity {
         readRecent();
         int position=grid.getSelectedItemPosition();
         if (mode!=0) library(mode); else render(false);
+        if(discovery.isShown()){
+            if(returnPoster!=null&&returnPoster.isAttachedToWindow())returnPoster.requestFocus();
+            else featured.requestFocus();
+            returnPoster=null;
+            return;
+        }
         grid.requestFocus();
         if (position>=0 && position<visible.size()) grid.setSelection(position);
     }
@@ -1764,7 +2137,7 @@ public final class VodActivity extends Activity {
         player.prepare();
         player.setPlayWhenReady(resume);
         nowPlaying();
-        Toast.makeText(this,"已切换到 "+current.source.name+" · 线路 "+(openLine+1),Toast.LENGTH_SHORT).show();
+        UiFeedback.show(this,"已切换到 "+current.source.name+" · 线路 "+(openLine+1),2600);
     }
 
     private VodMedia media;
@@ -1798,7 +2171,7 @@ public final class VodActivity extends Activity {
         try{
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),35);
-        }catch(ActivityNotFoundException e){Toast.makeText(this,"设备没有文件选择器",Toast.LENGTH_SHORT).show();}
+        }catch(ActivityNotFoundException e){UiFeedback.show(this,"设备没有文件选择器",2600);}
     }
     private void importSubtitle(Intent data){
         android.net.Uri uri=data==null?null:data.getData();
@@ -1810,7 +2183,7 @@ public final class VodActivity extends Activity {
         String ext=name.toLowerCase(Locale.ROOT);
         String mime=ext.endsWith(".srt")?MimeTypes.APPLICATION_SUBRIP:ext.endsWith(".vtt")?MimeTypes.TEXT_VTT:
                 ext.endsWith(".ssa")||ext.endsWith(".ass")?MimeTypes.TEXT_SSA:null;
-        if(mime==null){Toast.makeText(this,"请选择 SRT、VTT、SSA 或 ASS 字幕",Toast.LENGTH_SHORT).show();return;}
+        if(mime==null){UiFeedback.show(this,"请选择 SRT、VTT、SSA 或 ASS 字幕",2600);return;}
         int index=player.getCurrentMediaItemIndex();
         long position=player.getCurrentPosition();
         List<MediaItem> items=playlist(current,line);
@@ -1823,6 +2196,7 @@ public final class VodActivity extends Activity {
         player.prepare();
     }
     private void play(Film f,Line l,int pos,long ms) {
+        playOnMatch=false;
         attempted.clear();
         current=f;
         line=l;
@@ -1910,9 +2284,8 @@ public final class VodActivity extends Activity {
     private void checkpoint() {
         if (player==null||player.getDuration()<=0) return;
         try {
-            history.put(current,line.labels.get(player.getCurrentMediaItemIndex()),
-                    player.getPlaybackState()==Player.STATE_ENDED?0:player.getCurrentPosition());
-            history.entries.get(current.key()).put("duration",player.getDuration());
+            history.checkpoint(current,line.labels.get(player.getCurrentMediaItemIndex()),player.getCurrentPosition(),
+                    player.getDuration(),player.getPlaybackState()==Player.STATE_ENDED);
             prefs.edit().putString("history",history.json()).apply();
         } catch (Exception ignored) {}
     }
@@ -1961,6 +2334,7 @@ public final class VodActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        playOnMatch=false;
         main.removeCallbacks(rotate);
         main.removeCallbacks(retrySites);
         super.onStop();

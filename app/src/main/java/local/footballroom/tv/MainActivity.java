@@ -100,18 +100,17 @@ public final class MainActivity extends Activity {
     private int visibleCards = PAGE_CARDS;
     private Button liveNavigation, savedNavigation, searchButton, sourcesButton, competitionButton, refreshButton, manageFavoritesButton;
     private Button televisionNavigation, importChannelsButton;
-    private HorizontalScrollView sourceScroll;
-    private static final int CONTENT_LEFT = 22;
-    private static final int CONTENT_RIGHT = 22;
+    private static final int CONTENT_LEFT = 32;
+    private static final int CONTENT_RIGHT = 32;
     private ScrollView cardScroll;
     private Object returnFocusTag;
     private int returnScrollOffset;
-    private LinearLayout sportsFilters, sourceFilters;
+    private LinearLayout sportsFilters;
     private View televisionFilters;
     private String televisionFilter = TV_GROUPS[0];
     private int playbackTelevisionGroup;
     private int satelliteStart, regionalStart, internationalStart;
-    private final Map<String,Button> sourceChips = new LinkedHashMap<>();
+    private String listingSummary="";
     private TextView summary;
     private boolean showSaved;
     private boolean showTelevision, importingChannels;
@@ -167,11 +166,12 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         LinearLayout splash=column();
         splash.setGravity(Gravity.CENTER);
-        splash.setBackgroundColor(0xff18141d);
+        TvDesign.apply(guidePrefs().getInt("theme",DEFAULT_THEME));
+        TvDesign.backdrop(splash);
         ImageView icon=new ImageView(this);
         icon.setImageResource(R.drawable.yingqi_mark);
         splash.addView(icon,dp(76),dp(76));
-        TextView brand=text(getString(R.string.app_name),24,0xffeddcff);
+        TextView brand=text(getString(R.string.app_name),24,TEXT);
         brand.setPadding(0,dp(12),0,0);
         brand.setGravity(Gravity.CENTER);
         splash.addView(brand,LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -213,7 +213,7 @@ public final class MainActivity extends Activity {
         routes = new RouteMemory(guidePrefs().getString("routes","[]"),System.currentTimeMillis());
         probes=new RouteProbes(qualityWork,routes);
         updates=new AppUpdates(this,io,mobile);
-        TvDesign.apply(guidePrefs().getInt("theme",0));
+        TvDesign.apply(guidePrefs().getInt("theme",DEFAULT_THEME));
         handler.postDelayed(()->{ if(foreground && !watching) updates.check(false); },5000);
         recent = new MatchGuide.Recent(guidePrefs().getString("recent","[]"));
         teams.addAll(guidePrefs().getStringSet("teams",Collections.emptySet()));
@@ -355,7 +355,7 @@ public final class MainActivity extends Activity {
                         checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},72);
                 syncReminders();
-                Toast.makeText(this,enabled ? "已关闭提醒" : "已开启提醒，仅限已获取赛程",Toast.LENGTH_SHORT).show();
+                UiFeedback.show(this,enabled ? "已关闭提醒" : "已开启提醒，仅限已获取赛程",2600);
             } else if (index == 2) {
                 List<String> descriptions = new ArrayList<>();
                 for (MatchGuide.Fixture f : upcoming) descriptions.add(f.description());
@@ -411,7 +411,7 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(code,permissions,grants);
         if (code == 72 && (grants.length==0 || grants[0] != android.content.pm.PackageManager.PERMISSION_GRANTED))
-            Toast.makeText(this,"未允许通知，开赛提醒仅在应用内显示",Toast.LENGTH_LONG).show();
+            UiFeedback.show(this,"未允许通知，开赛提醒仅在应用内显示",4200);
     }
 
     private void addTeam() {
@@ -457,7 +457,7 @@ public final class MainActivity extends Activity {
                     for (int i=0;i<televisionStations.size();i++) {
                         if (key.equals(televisionStationTag(i))) { openTelevisionStation(i); return; }
                     }
-                    Toast.makeText(this,"频道已不在列表中",Toast.LENGTH_SHORT).show();
+                    UiFeedback.show(this,"频道已不在列表中",2600);
                 } else if (isCatalogFavorite(key) || LiveSource.valid(key)) openRoom(key,recent.items.get(key));
             });
             dialog.setNeutralButton("清空记录",(d,w) -> new YingqiDialog.Builder(this)
@@ -486,23 +486,30 @@ public final class MainActivity extends Activity {
         releasePlayer();
         getWindow().getDecorView().setSystemUiVisibility(5894);
         page = column();
-        page.setBackgroundColor(BG);
+        TvDesign.backdrop(page);
         int margin = mobile ? 12 : CONTENT_LEFT;
         page.setPadding(dp(margin),dp(10),dp(mobile ? 12 : CONTENT_RIGHT),dp(7));
         setContentView(page);
+        TvDesign.enter(page);
         LinearLayout nav = homeNavigation();
-        page.addView(horizontalScroller(nav),new LinearLayout.LayoutParams(-1,dp(53)));
-        page.addView(divider());
+        HorizontalScrollView rail=horizontalScroller(nav);
+        rail.setFillViewport(true);
+        page.addView(rail,new LinearLayout.LayoutParams(-1,dp(55)));
 
         LinearLayout header = mobile ? column() : row();
         header.setGravity(mobile ? Gravity.START : Gravity.CENTER_VERTICAL);
         LinearLayout actions = mobile ? row() : header;
         LinearLayout heading = column();
-        summary = text("",29,TEXT);
+        summary = text("",mobile?25:31,TEXT);
         summary.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        heading.addView(summary);
+        summary.setIncludeFontPadding(false);
+        summary.setSingleLine(true);
+        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.addView(summary,new LinearLayout.LayoutParams(-1,mobile?-2:dp(42)));
         notice = text("",12,MUTED);
-        heading.addView(notice);
+        notice.setSingleLine(!mobile);
+        notice.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.addView(notice,new LinearLayout.LayoutParams(-1,mobile?-2:dp(19)));
         header.addView(heading,mobile ? new LinearLayout.LayoutParams(-1,-2) : new LinearLayout.LayoutParams(0,-2,1));
         if (mobile) {
             LinearLayout.LayoutParams actionSpace = new LinearLayout.LayoutParams(-1,-2);
@@ -510,20 +517,32 @@ public final class MainActivity extends Activity {
             header.addView(actions,actionSpace);
         }
         searchButton = button("搜索",this::showSearch);
+        TvDesign.pill(searchButton,true);
+        TvDesign.icon(searchButton,R.drawable.nav_search);
         actions.addView(searchButton,chipSpace(dp(42)));
         sourcesButton = button("信号源",this::selectSource);
+        TvDesign.pill(sourcesButton,true);
+        TvDesign.icon(sourcesButton,R.drawable.ctrl_source);
         actions.addView(sourcesButton,chipSpace(dp(42)));
         refreshButton = button("刷新",() -> {
             if (showTelevision) refreshTelevision(true);
             else refresh();
         });
+        TvDesign.icon(refreshButton,R.drawable.nav_refresh);
+        if(!mobile&&android.os.Build.VERSION.SDK_INT>=23){
+            refreshButton.setContentDescription("刷新");
+            refreshButton.setText("");
+            refreshButton.setCompoundDrawablePadding(0);
+            refreshButton.setMinWidth(dp(42));
+            refreshButton.setMinimumWidth(dp(42));
+        }
         actions.addView(refreshButton,chipSpace(dp(42)));
         manageFavoritesButton = button("管理收藏",this::manageFavorites);
         actions.addView(manageFavoritesButton,chipSpace(dp(42)));
         importChannelsButton = button("导入频道",this::chooseTelevisionImport);
         actions.addView(importChannelsButton,chipSpace(dp(42)));
         LinearLayout.LayoutParams headerSpace = new LinearLayout.LayoutParams(-1,-2);
-        headerSpace.setMargins(dp(4),dp(10),0,dp(6));
+        headerSpace.setMargins(dp(6),dp(8),0,dp(8));
         page.addView(header,headerSpace);
 
         LinearLayout televisionFilterRow = row();
@@ -533,6 +552,7 @@ public final class MainActivity extends Activity {
                 televisionFilter = name;
                 resetListing();
             });
+            TvDesign.pill(tab,true);
             televisionTabs.put(name, tab);
             televisionFilterRow.addView(tab, chipSpace(dp(39)));
         }
@@ -550,10 +570,12 @@ public final class MainActivity extends Activity {
                 source = SportsCatalog.ALL;
                 resetListing();
             });
+            TvDesign.pill(tab,true);
             tabs.put(name,tab);
             sportsFilters.addView(tab,chipSpace(dp(39)));
         }
         competitionButton = button("赛事筛选",this::selectCompetition);
+        TvDesign.icon(competitionButton,R.drawable.nav_filter);
         sportsFilters.addView(competitionButton,chipSpace(dp(39)));
         followedButton=button("只看关注",()->{
             if (teams.isEmpty()) { editTeams(); return; }
@@ -564,15 +586,6 @@ public final class MainActivity extends Activity {
         sportsFilters.addView(button("七天赛程",()->schedule(sport.equals("电竞")?"全部":sport,onlyFollowed)),chipSpace(dp(39)));
         sportsRow=horizontalScroller(sportsFilters);
         page.addView(sportsRow,new LinearLayout.LayoutParams(-1,dp(44)));
-        sourceScroll = new HorizontalScrollView(this);
-        sourceScroll.setHorizontalScrollBarEnabled(false);
-        sourceFilters = row();
-        sourceFilters.setPadding(dp(4),0,0,0);
-        sourceFilters.setGravity(Gravity.CENTER_VERTICAL);
-        sourceScroll.addView(sourceFilters);
-        page.addView(sourceScroll,new LinearLayout.LayoutParams(-1,dp(39)));
-        sourceChips.clear();
-
         cardScroll = new ScrollView(this);
         cardScroll.setFillViewport(true);
         list = column();
@@ -617,26 +630,32 @@ public final class MainActivity extends Activity {
             refreshTelevision(false);
         });
         savedNavigation = button("收藏",() -> { showTelevision = false; showSaved = true; resetListing(); });
-        navigation.addView(liveNavigation,chipSpace(dp(37)));
-        navigation.addView(televisionNavigation,chipSpace(dp(37)));
-        navigation.addView(button("影视",() -> startActivity(new Intent(this,VodActivity.class))),chipSpace(dp(37)));
-        navigation.addView(savedNavigation,chipSpace(dp(37)));
-        navigation.addView(button("球队关注",this::editTeams),chipSpace(dp(37)));
-        navigation.addView(button("最近观看",this::showRecent),chipSpace(dp(37)));
+        navigation.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        LinearLayout island=row();
+        TvDesign.island(island);
+        island.addView(liveNavigation,chipSpace(dp(37)));
+        island.addView(televisionNavigation,chipSpace(dp(37)));
+        island.addView(button("影视",() -> startActivity(new Intent(this,VodActivity.class))),chipSpace(dp(37)));
+        island.addView(savedNavigation,chipSpace(dp(37)));
+        island.addView(button("球队关注",this::editTeams),chipSpace(dp(37)));
+        island.addView(button("最近观看",this::showRecent),chipSpace(dp(37)));
+        for(int i=0;i<island.getChildCount();i++){
+            Button item=(Button)island.getChildAt(i);
+            TvDesign.pill(item,true);
+            ((LinearLayout.LayoutParams)item.getLayoutParams()).rightMargin=0;
+        }
+        navigation.addView(island);
         navigation.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         Button addLink = button(mobile ? "添加链接" : getString(R.string.add_live_link),
                 mobile ? this::showMobileLink : this::showPairing);
         addLink.setContentDescription(getString(R.string.add_live_link));
+        addLink.setText("添加");
+        TvDesign.icon(addLink,R.drawable.nav_add);
         navigation.addView(addLink,chipSpace(dp(37)));
-        navigation.addView(button("设置",this::options),chipSpace(dp(37)));
+        Button settings=button("设置",this::options);
+        TvDesign.icon(settings,R.drawable.nav_settings);
+        navigation.addView(settings,chipSpace(dp(37)));
         return navigation;
-    }
-
-    private View divider() {
-        View rule = new View(this);
-        rule.setBackgroundColor(BORDER);
-        rule.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(1)));
-        return rule;
     }
 
     private LinearLayout.LayoutParams chipSpace(int height) {
@@ -646,6 +665,7 @@ public final class MainActivity extends Activity {
     }
 
     private void resetListing() {
+        TvDesign.enter(cardScroll);
         visibleCards = PAGE_CARDS;
         cardScroll.scrollTo(0,0);
         populate();
@@ -655,42 +675,14 @@ public final class MainActivity extends Activity {
         return "全部".equals(sport) || "电竞".equals(sport) == EsportsCatalog.handles(provider);
     }
 
-    private void selectInlineSource(String provider) {
-        source = provider;
-        resetListing();
-    }
-
-    private void renderSourceChips() {
-        for (String provider : SportsCatalog.SOURCES) {
-            if (sourceChips.containsKey(provider)) continue;
-            if (sourceChips.isEmpty()) {
-                Button all = button("全部",() -> selectInlineSource(SportsCatalog.ALL));
-                sourceChips.put(SportsCatalog.ALL,all);
-                sourceFilters.addView(all,chipSpace(dp(35)));
-            }
-            Button chip = button(provider,() -> selectInlineSource(provider));
-            chip.setTextSize(12);
-            sourceChips.put(provider,chip);
-            sourceFilters.addView(chip,chipSpace(dp(35)));
-        }
-        for (Map.Entry<String,Button> entry : sourceChips.entrySet()) {
-            String provider = entry.getKey();
-            Button chip = entry.getValue();
-            boolean all = SportsCatalog.ALL.equals(provider);
-            chip.setVisibility(all || supportsSport(provider) ? View.VISIBLE : View.GONE);
-            chip.setSelected(source.equals(provider));
-            if (all) continue;
-            int status = loading.contains(provider) ? 0xffe5b773 : feedErrors.containsKey(provider) ? 0xffff9099
-                    : directory.containsKey(provider) ? 0xff72dfae : MUTED;
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(status);
-            dot.setSize(dp(5),dp(5));
-            dot.setBounds(0,0,dp(5),dp(5));
-            chip.setCompoundDrawables(dot,null,null,null);
-            chip.setCompoundDrawablePadding(dp(6));
-            chip.setContentDescription(provider + (loading.contains(provider) ? "，加载中"
-                    : feedErrors.containsKey(provider) ? "，暂不可用" : directory.containsKey(provider) ? "，已连接" : ""));
+    private void spotlight(MatchCard card,SportsCatalog.Event event){
+        if(!card.hasFocus()||!card.isAttachedToWindow()||watching||showSaved||showTelevision)return;
+        Bitmap art=card.artwork();
+        if(art!=null&&TvDesign.motion(this))art=Bitmap.createScaledBitmap(art,18,12,true);
+        TvDesign.atmosphere(page,art,card.tone());
+        if(!mobile){
+            summary.setText(event.title);
+            notice.setText((event.detail.isEmpty()?event.sport:event.detail)+"    ·    "+listingSummary);
         }
     }
 
@@ -701,7 +693,7 @@ public final class MainActivity extends Activity {
         input.setText(query);
         input.setSelectAllOnFocus(true);
         LinearLayout field = column();
-        field.setPadding(dp(23),0,dp(23),0);
+        TvDesign.searchField(input);
         field.addView(input);
         YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("搜索直播")
                 .setView(field)
@@ -714,8 +706,8 @@ public final class MainActivity extends Activity {
             applySearch(input);
             return true;
         });
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         dialog.show();
+        input.requestFocus();
     }
 
     private void applySearch(EditText input) {
@@ -732,6 +724,7 @@ public final class MainActivity extends Activity {
         View focused = getCurrentFocus();
         Object focusTag = focused == null ? null : focused.getTag();
         int scrollOffset = cardScroll.getScrollY();
+        stopPreview();
         list.removeAllViews();
         liveNavigation.setSelected(!showSaved && !showTelevision);
         televisionNavigation.setSelected(showTelevision);
@@ -759,7 +752,10 @@ public final class MainActivity extends Activity {
         sportsRow.setVisibility(sportsVisibility);
         followedButton.setSelected(onlyFollowed);
         followedButton.setText(onlyFollowed?"★ 只看关注":"只看关注");
-        sourceScroll.setVisibility(sportsVisibility);
+        followedButton.setVisibility(teams.isEmpty()?View.GONE:View.VISIBLE);
+        sourcesButton.setText(SportsCatalog.ALL.equals(source)?"信号源":source);
+        sourcesButton.setSelected(!SportsCatalog.ALL.equals(source));
+        if(showSaved||showTelevision)TvDesign.backdrop(page);
         if (showTelevision) {
             renderTelevisionChannels();
         } else if (showSaved) {
@@ -771,7 +767,6 @@ public final class MainActivity extends Activity {
             }
         } else {
             dirtyFeeds=false;
-            renderSourceChips();
             Map<String,List<SportsCatalog.Event>> cards = new LinkedHashMap<>();
             int connected = 0, pending = 0, unavailable = 0;
             String search = query.toLowerCase(java.util.Locale.ROOT);
@@ -789,13 +784,12 @@ public final class MainActivity extends Activity {
                 java.util.Iterator<List<SportsCatalog.Event>> iterator=cards.values().iterator();
                 while (iterator.hasNext()) if (!followed(iterator.next())) iterator.remove();
             }
-            notice.setText(cards.size() + " 场赛事 · " + connected + " 个来源在线"
-                    + (pending > 0 ? " · " + pending + " 个加载中" : "")
-                    + (unavailable > 0 ? " · " + unavailable + " 个暂不可用" : "")
-                    + (updatedAt.isEmpty()||pending>0?"":" · "+updatedAt+" 更新"));
+            listingSummary=cards.size()+" 场赛事    ·    "+connected+" 个来源在线"
+                    +(pending>0?"    ·    正在更新":updatedAt.isEmpty()?"":"    ·    "+updatedAt+" 更新");
+            notice.setText(listingSummary);
             int contentWidth = getResources().getConfiguration().screenWidthDp
                     - (mobile ? 24 : CONTENT_LEFT + CONTENT_RIGHT);
-            int columns = contentWidth >= 840 ? 4 : contentWidth >= 610 ? 3
+            int columns = contentWidth >= 1130 ? 4 : contentWidth >= 780 ? 3
                     : mobile && contentWidth < 450 ? 1 : 2;
             LinearLayout line = null;
             int i = 0;
@@ -805,7 +799,9 @@ public final class MainActivity extends Activity {
                 if (followed(group)) ordered.add(group);
                 else rest.add(group);
             }
+            int priorityCount=ordered.size();
             ordered.addAll(rest);
+            if(priorityCount>0&&!onlyFollowed)followedButton.setText("★ 只看关注 · "+priorityCount);
             for (List<SportsCatalog.Event> group : ordered) {
                 if (i >= visibleCards) break;
                 if (i % columns == 0) {
@@ -817,7 +813,7 @@ public final class MainActivity extends Activity {
             }
             if (line != null) for (int j = i % columns; j > 0 && j < columns; j++) {
                 LinearLayout.LayoutParams spacer = new LinearLayout.LayoutParams(0,1,1);
-                spacer.setMargins(dp(4),0,dp(4),0);
+                spacer.setMargins(dp(6),0,dp(6),0);
                 line.addView(new View(this),spacer);
             }
             if (cards.size() > i) {
@@ -836,8 +832,7 @@ public final class MainActivity extends Activity {
             if (cards.isEmpty() && pending>0) {
                 LinearLayout waiting=row();
                 waiting.setGravity(Gravity.CENTER);
-                ProgressBar spinner=new ProgressBar(this);
-                spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+                UiFeedback.Spinner spinner=new UiFeedback.Spinner(this);
                 waiting.addView(spinner,dp(26),dp(26));
                 waiting.addView(text("   正在读取赛事…",16,MUTED));
                 list.addView(waiting,new LinearLayout.LayoutParams(-1,dp(105)));
@@ -857,8 +852,24 @@ public final class MainActivity extends Activity {
 
     private void addCard(LinearLayout line, List<SportsCatalog.Event> group) {
         MatchCard card = new MatchCard(this,group,posters,followed(group));
-        if (!mobile && group.size()==1) card.setOnFocusChangeListener((view,focused) -> {
-            if (focused) handler.postDelayed(() -> warmCard(view,group.get(0)),800);
+        String key=String.valueOf(card.getTag());
+        String score=card.score();
+        if(!score.isEmpty()){
+            String old=lastScores.put(key,score);
+            if(old!=null&&!score.equals(old))card.flashScore();
+        }
+        card.onArtwork(()->spotlight(card,group.get(0)));
+        if (!mobile) card.setOnFocusChangeListener((view,focused) -> {
+            if(!focused){
+                stopPreview();
+                if(!showSaved&&!showTelevision&&!watching){
+                    summary.setText(getString(R.string.on_air));
+                    notice.setText(listingSummary);
+                }
+                return;
+            }
+            handler.postDelayed(()->spotlight(card,group.get(0)),105);
+            handler.postDelayed(()->warmCard(card,group.get(0)),1250);
         });
         card.setOnClickListener(view -> chooseRoom(group, view.getTag()));
         String favoriteUrl = group.get(0).favoriteUrl;
@@ -866,8 +877,8 @@ public final class MainActivity extends Activity {
             save(favoriteUrl,"");
             return true;
         });
-        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0,dp(122),1);
-        position.setMargins(dp(4),dp(4),dp(4),dp(4));
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0,dp(mobile?145:157),1);
+        position.setMargins(dp(6),dp(6),dp(6),dp(6));
         line.addView(card,position);
     }
 
@@ -896,21 +907,69 @@ public final class MainActivity extends Activity {
     private Future<List<LiveSource.Stream>> warmLoad;
     private long warmStarted;
 
+    private final android.util.LruCache<String,String> lastScores=new android.util.LruCache<>(300);
+    private ExoPlayer previewPlayer;
+    private MatchCard previewCard;
+    private void stopPreview(){
+        if(previewPlayer!=null){
+            previewPlayer.release();
+            previewPlayer=null;
+        }
+        if(previewCard!=null)previewCard.removePreview();
+        previewCard=null;
+    }
+    private boolean previewAllowed(MatchCard card){
+        return foreground&&!watching&&hasWindowFocus()&&card.isAttachedToWindow()&&card.hasFocus()
+                &&guidePrefs().getBoolean("silentPreview",true)
+                && !((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).isLowRamDevice();
+    }
+    private void startPreview(MatchCard card,SportsCatalog.Event event,LiveSource.Stream stream){
+        if(event!=warmed||!previewAllowed(card)||previewPlayer!=null)return;
+        try{
+            DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
+                    .setUserAgent(LiveSource.DESKTOP_AGENT).setConnectTimeoutMs(4500).setReadTimeoutMs(5000);
+            if(stream.referer!=null)http.setDefaultRequestProperties(Collections.singletonMap("Referer",stream.referer));
+            ExoPlayer session=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+            previewPlayer=session;
+            previewCard=card;
+            session.setVolume(0);
+            session.setTrackSelectionParameters(session.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO,true)
+                    .setMaxVideoSize(640,360).setForceLowestBitrate(true).build());
+            session.setVideoTextureView(card.attachPreview());
+            session.addListener(new Player.Listener(){
+                @Override public void onRenderedFirstFrame(){if(session==previewPlayer)card.showPreview();}
+                @Override public void onPlayerError(androidx.media3.common.PlaybackException error){
+                    if(session==previewPlayer)stopPreview();
+                }
+            });
+            session.setMediaItem(new MediaItem.Builder().setUri(stream.url).setMimeType(stream.mimeType).build());
+            session.prepare();
+            session.play();
+            handler.postDelayed(()->{if(session==previewPlayer)stopPreview();},12000);
+        }catch(RuntimeException ignored){stopPreview();}
+    }
     private void cancelWarm() {
+        stopPreview();
         if (warmLoad != null) warmLoad.cancel(true);
         warmed = null;
         warmLoad = null;
     }
 
-    private void warmCard(View card, SportsCatalog.Event event) {
-        long now = SystemClock.elapsedRealtime();
-        if (!foreground || watching || !card.isAttachedToWindow() || !card.hasFocus()
-                || (warmLoad != null && now-warmStarted < 3500)) return;
+    private void warmCard(MatchCard card,SportsCatalog.Event event) {
+        if(!foreground||watching||!card.hasFocus()||!card.isAttachedToWindow()||!hasWindowFocus())return;
         cancelWarm();
-        warmStarted = now;
-        warmed = event;
-        // Resolve the focused card only. Media probes wait for an explicit click.
-        warmLoad = io.submit(event.playback::load);
+        warmStarted=SystemClock.elapsedRealtime();
+        warmed=event;
+        boolean preview=previewAllowed(card);
+        warmLoad=io.submit(()->{
+            List<LiveSource.Stream> streams=event.playback.load();
+            if(preview&&!streams.isEmpty()){
+                LiveSource.Stream first=streams.get(0);
+                handler.post(()->startPreview(card,event,first));
+            }
+            return streams;
+        });
     }
 
     private void rate(LiveSource.Stream stream,int change) {
@@ -932,7 +991,7 @@ public final class MainActivity extends Activity {
         java.util.Set<String> previous=previousRooms.put(provider,current);
         if(previous==null||!foreground||!guidePrefs().getBoolean("anchorAlerts",true))return;
         for(String url:current)if(!previous.contains(url)){
-            Toast.makeText(this,"收藏开播 · "+favoriteTitle(url),Toast.LENGTH_LONG).show();
+            UiFeedback.show(this,"收藏开播 · "+favoriteTitle(url),4200);
             break;
         }
     }
@@ -946,6 +1005,8 @@ public final class MainActivity extends Activity {
         SportsCatalog.Event e=scoreEvent;
         String score=e.homeScore.isEmpty()?"":"   "+e.homeScore+" : "+e.awayScore;
         String time=e.phase.isEmpty()?e.kickoff<=0?"":"   "+android.text.format.DateFormat.format("HH:mm",e.kickoff)+" 开赛":"   "+e.phase;
+        if(scoreCard.getTag()!=null&&!score.equals(scoreCard.getTag()))TvDesign.pulse(scoreCard);
+        scoreCard.setTag(score);
         scoreCard.setText(e.title+score+time);
     }
     private void pollScore(){
@@ -1143,18 +1204,22 @@ public final class MainActivity extends Activity {
             String url = links.get(i);
             titles[i] = favoriteTitle(url) + " · " + favoriteSource(url);
         }
-        new YingqiDialog.Builder(this).setTitle("管理收藏")
+        new YingqiDialog.Builder(this).setTitle("管理收藏  ·  "+links.size())
                 .setItems(titles,(dialog,index) -> favoriteActions(links.get(index)))
                 .setNegativeButton("关闭",null).show();
     }
 
     private void favoriteActions(String url) {
-        new YingqiDialog.Builder(this).setTitle(favoriteTitle(url))
-                .setItems(new String[]{"打开直播", "修改名称", "移除收藏"},(dialog,index) -> {
-                    if (index == 0) openRoom(url,favoriteTitle(url));
-                    else if (index == 1) renameFavorite(url);
-                    else confirmRemoveFavorite(url);
-                }).show();
+        LinearLayout panel=column();
+        YingqiDialog menu=new YingqiDialog.Builder(this).setTitle(favoriteTitle(url)).setView(panel)
+                .setNegativeButton("返回",null).create();
+        SettingsRows.section(panel,favoriteSource(url));
+        SettingsRows.action(panel,"打开直播","",()->{menu.dismiss();openRoom(url,favoriteTitle(url));});
+        SettingsRows.action(panel,"修改名称","",()->{menu.dismiss();renameFavorite(url);});
+        SettingsRows.section(panel,"管理");
+        SettingsRows.action(panel,"移除收藏","",()->{menu.dismiss();confirmRemoveFavorite(url);});
+        menu.show();
+        panel.getChildAt(1).requestFocus();
     }
 
     private void renameFavorite(String url) {
@@ -1248,7 +1313,7 @@ public final class MainActivity extends Activity {
                     : feedErrors.containsKey(provider) ? " · 暂不可用" : directory.containsKey(provider)
                     ? " · "+directory.get(provider).size()+" 条 · "+feedMs.get(provider)+" ms" : ""));
         }
-        new YingqiDialog.Builder(this).setTitle("信号源")
+        new YingqiDialog.Builder(this).setTitle("信号源  ·  "+(choices.size()-1)+" 个")
                 .setSingleChoiceItems(display.toArray(new String[0]),choices.indexOf(source),(dialog,index) -> {
                     source = choices.get(index);
                     dialog.dismiss();
@@ -1376,6 +1441,9 @@ public final class MainActivity extends Activity {
                 openTelevisionStation(index);
             });
             entry.setTag(tag);
+            entry.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            entry.setPadding(dp(17),0,dp(12),0);
+            TvDesign.icon(entry,R.drawable.ctrl_picture);
             entry.setContentDescription(channel.name + "，应用内播放");
             LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0,dp(50),1);
             space.setMargins(dp(4),dp(3),dp(4),dp(3));
@@ -1404,19 +1472,22 @@ public final class MainActivity extends Activity {
     private void showTelevisionStationList() {
         if (televisionStationDialog != null) return;
         LinearLayout layout = row();
-        layout.setBackgroundColor(0xd9252230);
+        layout.setBackground(overlay(this,25));
+        layout.setClipToOutline(true);
 
         LinearLayout categories = column();
         categories.setPadding(dp(10), dp(16), dp(10), dp(14));
-        categories.setBackgroundColor(0x74221a29);
-        layout.addView(categories, new LinearLayout.LayoutParams(dp(mobile ? 99 : 116), -2));
+        android.widget.ScrollView groups = new android.widget.ScrollView(this);
+        groups.setVerticalScrollBarEnabled(false);
+        groups.addView(categories);
+        layout.addView(groups, new LinearLayout.LayoutParams(dp(mobile ? 105 : 122), -1));
         TextView categoryLabel = compactLabel(this, "分类", 13, MUTED, true);
         categoryLabel.setPadding(dp(9), 0, 0, 0);
         categoryLabel.setGravity(Gravity.CENTER_VERTICAL);
         categories.addView(categoryLabel, new LinearLayout.LayoutParams(-1, dp(34)));
 
         View divider = new View(this);
-        divider.setBackgroundColor(0x667c6a89);
+        divider.setBackgroundColor(0x21ffffff);
         layout.addView(divider, new LinearLayout.LayoutParams(dp(1), -1));
 
         LinearLayout stationColumn = column();
@@ -1433,9 +1504,10 @@ public final class MainActivity extends Activity {
 
         ListView stations = new ListView(this);
         stations.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
-        stations.setDivider(new ColorDrawable(0x407c6a89));
-        stations.setDividerHeight(dp(1));
-        stations.setSelector(surface(this, 0x98594068, ACCENT, 7, 1));
+        stations.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        stations.setDividerHeight(dp(5));
+        stations.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        stations.setVerticalScrollBarEnabled(false);
         stationColumn.addView(stations, new LinearLayout.LayoutParams(-1, 0, 1));
 
         Dialog dialog = new Dialog(this);
@@ -1452,18 +1524,13 @@ public final class MainActivity extends Activity {
                 @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
                     CheckedTextView entry = convertView==null?YingqiDialog.entry(MainActivity.this):(CheckedTextView)convertView;
                     entry.setText(getItem(position));
-                    entry.setBackgroundColor(Color.TRANSPARENT);
-                    entry.setCheckMarkDrawable(R.drawable.yq_tick);
+                    YingqiDialog.checkMark(entry);
                     entry.setLayoutParams(new AbsListView.LayoutParams(-1, dp(mobile ? 45 : 48)));
                     entry.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
                     entry.setSingleLine();
                     entry.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     entry.setPaddingRelative(dp(12), 0, dp(9), 0);
                     entry.setTextSize(mobile ? 14 : 16);
-                    entry.setTextColor(new ColorStateList(
-                            new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, TEXT}));
-                    entry.setCheckMarkTintList(new ColorStateList(
-                            new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, Color.TRANSPARENT}));
                     return entry;
                 }
             });
@@ -1511,17 +1578,21 @@ public final class MainActivity extends Activity {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            TvDesign.frost(window,25);
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
             window.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
-            window.setGravity(Gravity.LEFT | Gravity.TOP);
+            window.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            WindowManager.LayoutParams placement = window.getAttributes();
+            placement.x = dp(12);
+            window.setAttributes(placement);
         }
         dialog.show();
         if (window != null) {
             Configuration screen = getResources().getConfiguration();
             int width = mobile ? Math.min(380, screen.screenWidthDp - 26)
                     : Math.min(540, Math.max(355, screen.screenWidthDp * 42 / 100));
-            window.setLayout(dp(width), WindowManager.LayoutParams.MATCH_PARENT);
+            window.setLayout(dp(width), dp(screen.screenHeightDp - 24));
             window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         }
         stations.requestFocus();
@@ -1667,7 +1738,7 @@ public final class MainActivity extends Activity {
         if (channels.isEmpty() && international.isEmpty() && gansuChannels.isEmpty()) {
             televisionRetryAt = SystemClock.elapsedRealtime() + TV_RETRY_INTERVAL_MS;
             if (manual && showTelevision && !watching) {
-                Toast.makeText(this, "频道列表暂时无法更新", Toast.LENGTH_SHORT).show();
+                UiFeedback.show(this, "频道列表暂时无法更新",2600);
             }
         } else {
             televisionRetryAt = 0;
@@ -1765,7 +1836,7 @@ public final class MainActivity extends Activity {
             message = "已读取 " + result.size() + " 个频道";
         }
         if (showTelevision && !watching) populate();
-        Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+        UiFeedback.show(this,message,2600);
     }
 
     private void openRoom(String url, String title) {
@@ -1801,11 +1872,11 @@ public final class MainActivity extends Activity {
         toggle.setOnClickListener(view -> {
             if (saved.contains(key)) {
                 removeFavorite(key);
-                toggle.setText("收藏");
+                TvDesign.controlLabel(toggle,"收藏");
             } else {
                 if (!automaticNames.containsKey(key)) automaticNames.put(key, title);
                 save(key, "");
-                toggle.setText("取消收藏");
+                TvDesign.controlLabel(toggle,"取消收藏");
             }
             showPlaybackMenu();
         });
@@ -1848,7 +1919,7 @@ public final class MainActivity extends Activity {
         lastPlaybackFocus = null;
         dock.setGravity(Gravity.CENTER_VERTICAL);
         dock.setPadding(dp(8),dp(4),dp(4),dp(4));
-        dock.setBackground(surface(this,PANEL,BORDER,14,1));
+        dock.setBackground(overlay(this,25));
         LinearLayout details = column();
         TextView roomTitle = compactLabel(this,title,15,TEXT,true);
         details.addView(roomTitle,new LinearLayout.LayoutParams(-1,-2));
@@ -1877,6 +1948,12 @@ public final class MainActivity extends Activity {
             if(player!=null && activeTransfer!=null) info=new PlaybackInfo(this,player,activeTransfer);
         }),chipSpace(dp(39)));
         if (!favoriteKey.isEmpty()) controls.addView(favoriteButton(favoriteKey, title),chipSpace(dp(39)));
+        int[] icons={R.drawable.ctrl_back,R.drawable.nav_refresh,R.drawable.ctrl_source,R.drawable.ctrl_pause,
+                R.drawable.ctrl_chat,R.drawable.ctrl_info,R.drawable.ctrl_star};
+        for(int i=0;i<controls.getChildCount();i++){
+            View child=controls.getChildAt(i);
+            if(child instanceof Button)TvDesign.control((Button)child,icons[i-(mobile?0:1)]);
+        }
         FrameLayout stage = playbackStage;
         playerView = new PlayerView(this);
         playerView.setUseController(false);
@@ -1894,7 +1971,7 @@ public final class MainActivity extends Activity {
         dockSpace.setMargins(dp(18),0,dp(18),dp(12));
         if(scoreEvent!=null&&ReplayGuide.teams(scoreEvent.title).length==2){
             scoreCard=compactLabel(this,"",15,TEXT,true);
-            scoreCard.setBackground(surface(this,0xba11101a,0,10,0));
+            scoreCard.setBackground(overlay(this,20));
             scoreCard.setPadding(dp(14),dp(8),dp(14),dp(8));
             FrameLayout.LayoutParams scoreSpace=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
             scoreSpace.setMargins(dp(20),0,dp(20),dp(mobile?119:80));
@@ -2127,7 +2204,8 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPlayWhenReadyChanged(boolean playWhenReady,int reason) {
                 if (player != session) return;
-                playbackButton.setText(playWhenReady ? "暂停" : "继续");
+                if(!mobile)TvDesign.icon(playbackButton,playWhenReady?R.drawable.ctrl_pause:R.drawable.ctrl_play);
+                TvDesign.controlLabel(playbackButton,playWhenReady ? "暂停" : "继续");
                 if (!playWhenReady) cancelPlaybackStallCheck();
                 else if (session.getPlaybackState() == Player.STATE_BUFFERING && checkPlaybackStall == null) {
                     scheduleStallCheck(ready ? LONG_STALL_MS : startupLimit());
@@ -2307,7 +2385,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) schedulePlaybackMenuHide();
-        else handler.removeCallbacks(hidePlaybackMenu);
+        else {stopPreview();handler.removeCallbacks(hidePlaybackMenu);}
     }
 
     private void showPlaybackMenu() {
@@ -2370,16 +2448,7 @@ public final class MainActivity extends Activity {
                 ? "当前线路不支持弹幕。设置对支持弹幕的线路生效。"
                 : "设置对支持弹幕的线路生效。";
         settings.addView(text(description,14,MUTED));
-        Switch show = new Switch(this);
-        show.setText("显示弹幕");
-        show.setBackground(YingqiDialog.choice(this));
-        show.setPadding(dp(12),0,dp(12),0);
-        show.setTextColor(TEXT);
-        show.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        show.setTrackTintList(ColorStateList.valueOf(BORDER));
-        show.setTextSize(16);
-        show.setChecked(danmakuEnabled);
-        show.setFocusable(true);
+        SettingsRows.Toggle show=new SettingsRows.Toggle(this,"显示弹幕",danmakuEnabled);
         show.setOnCheckedChangeListener((button, checked) -> {
             danmakuEnabled = checked;
             preferences.edit().putBoolean("danmakuEnabled",checked).apply();
@@ -2416,15 +2485,13 @@ public final class MainActivity extends Activity {
             choice.setId(View.generateViewId());
             choice.setText(labels[i]);
             choice.setButtonDrawable((android.graphics.drawable.Drawable)null);
-            choice.setBackground(YingqiDialog.choice(this));
+            TvDesign.option(choice,false);
             choice.setGravity(Gravity.CENTER);
-            choice.setTextColor(TEXT);
             choice.setTextSize(14);
             choice.setFocusable(true);
-            choice.setButtonTintList(new ColorStateList(
-                    new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
-                    new int[]{ACCENT,MUTED}));
-            choices.addView(choice,new RadioGroup.LayoutParams(0,dp(43),1));
+            RadioGroup.LayoutParams space = new RadioGroup.LayoutParams(0,dp(43),1);
+            if (i > 0) space.setMarginStart(dp(5));
+            choices.addView(choice,space);
             if (i == selected) choices.check(choice.getId());
         }
         choices.setOnCheckedChangeListener((group, id) -> {
@@ -2466,38 +2533,58 @@ public final class MainActivity extends Activity {
         if(previous!=null) previous.stop();
     }
 
+    private void preferenceSwitch(LinearLayout panel,String label,String key){
+        SettingsRows.Toggle toggle=new SettingsRows.Toggle(this,label,guidePrefs().getBoolean(key,true));
+        toggle.setOnCheckedChangeListener((v,on)->guidePrefs().edit().putBoolean(key,on).apply());
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(46));
+        lp.bottomMargin=dp(4);
+        panel.addView(toggle,lp);
+    }
+
     private void options() {
         int minutes=guidePrefs().getInt("refreshMinutes",5);
-        String[] choices={"界面主题","手机遥控","扫码备份与恢复","检查更新 · "+updates.version(),
-                companion==null?"连接状态 · 未连接":"断开手机连接",
-                "体育自动刷新 · "+(minutes==0?"已关闭":minutes+" 分钟"),
-                "收藏开播提示 · "+(guidePrefs().getBoolean("anchorAlerts",true)?"开":"关"),
-                "直播结束查找回放 · "+(guidePrefs().getBoolean("replays",true)?"开":"关")};
-        new YingqiDialog.Builder(this).setTitle("设置").setItems(choices,(dialog,index)->{
-            if(index==0) new YingqiDialog.Builder(this).setTitle("界面主题")
-                    .setSingleChoiceItems(new String[]{"暮紫","深海","纯黑 OLED"},guidePrefs().getInt("theme",0),(d,i)->{
-                        d.dismiss();
-                        guidePrefs().edit().putInt("theme",i).apply();
-                        TvDesign.apply(i);
-                        showHome();
-                    }).show();
-            if(index==1 || index==2) pairDevice(index==2);
-            if(index==3) handler.postDelayed(()->updates.check(true),200);
-            if(index==4) disconnect();
-            if(index==5) setRefreshInterval();
-            if(index==6||index==7){
-                String key=index==6?"anchorAlerts":"replays";
-                guidePrefs().edit().putBoolean(key,!guidePrefs().getBoolean(key,true)).apply();
-                options();
-            }
-        }).setNegativeButton("返回",null).show();
+        String[] themes={"暮紫","深海","纯黑 OLED","石墨蓝 · 默认"};
+        int selected=guidePrefs().getInt("theme",DEFAULT_THEME);
+        LinearLayout panel=column();
+        YingqiDialog menu=new YingqiDialog.Builder(this).setTitle("设置").setView(panel)
+                .setNegativeButton("完成",null).create();
+        SettingsRows.section(panel,"外观与直播");
+        SettingsRows.action(panel,"界面主题",themes[selected],()->{
+            menu.dismiss();
+            new YingqiDialog.Builder(this).setTitle("界面主题").setSingleChoiceItems(themes,selected,(d,i)->{
+                d.dismiss();
+                guidePrefs().edit().putInt("theme",i).apply();
+                TvDesign.apply(i);
+                showHome();
+            }).show();
+        });
+        SettingsRows.action(panel,"体育自动刷新",minutes==0?"仅手动":"每 "+minutes+" 分钟",()->{
+            menu.dismiss();setRefreshInterval();
+        });
+        if(!mobile)preferenceSwitch(panel,"赛事静音预览","silentPreview");
+        preferenceSwitch(panel,"收藏开播提示","anchorAlerts");
+        preferenceSwitch(panel,"直播结束查找回放","replays");
+        SettingsRows.section(panel,"设备与数据");
+        SettingsRows.action(panel,"手机遥控",companion==null?"未连接":"已连接",()->{
+            menu.dismiss();pairDevice(false);
+        });
+        if(companion!=null)SettingsRows.action(panel,"断开手机连接","",()->{
+            menu.dismiss();disconnect();options();
+        });
+        SettingsRows.action(panel,"扫码备份与恢复","",()->{menu.dismiss();pairDevice(true);});
+        SettingsRows.section(panel,"关于映栖台");
+        SettingsRows.action(panel,"检查更新","版本 "+updates.version(),()->{
+            menu.dismiss();handler.postDelayed(()->updates.check(true),200);
+        });
+        menu.show();
+        panel.getChildAt(1).requestFocus();
     }
 
     private String snapshot() throws Exception {
         ProfileBackup p=new ProfileBackup();
         for(String key:saved) p.links.put(key,customNames.containsKey(key)?customNames.get(key):"");
         p.teams.addAll(teams);
-        p.theme=guidePrefs().getInt("theme",0);
+        p.theme=guidePrefs().getInt("theme",DEFAULT_THEME);
         p.reminders=guidePrefs().getBoolean("enabled",false);
         p.danmaku=danmakuEnabled; p.color=danmakuColor; p.area=danmakuArea;
         return p.json();
@@ -2524,7 +2611,7 @@ public final class MainActivity extends Activity {
             handler.postDelayed(expireCompanion,backup?300000:1800000);
         } catch(Exception e) {
             disconnect();
-            Toast.makeText(this,"无法启动连接，请检查局域网或备份大小",Toast.LENGTH_LONG).show();
+            UiFeedback.show(this,"无法启动连接，请检查局域网或备份大小",4200);
         }
     }
 
@@ -2539,7 +2626,7 @@ public final class MainActivity extends Activity {
                 new YingqiDialog.Builder(this).setTitle("确认恢复？")
                         .setMessage("合并 "+p.links.size()+" 个收藏、"+p.teams.size()+" 支球队，并应用主题、弹幕和提醒设置。")
                         .setNegativeButton("取消",null).setPositiveButton("恢复",(d,w)->restoreProfile(p)).show();
-            } catch(Exception e) { Toast.makeText(this,"备份文件无效",Toast.LENGTH_SHORT).show(); }
+            } catch(Exception e) { UiFeedback.show(this,"备份文件无效",2600); }
             return;
         }
         if(pairingPrompt!=null) {
@@ -2598,7 +2685,7 @@ public final class MainActivity extends Activity {
         danmakuEnabled=p.danmaku; danmakuColor=p.color; danmakuArea=p.area;
         syncReminders();
         showHome();
-        Toast.makeText(this,"已恢复收藏和偏好",Toast.LENGTH_SHORT).show();
+        UiFeedback.show(this,"已恢复收藏和偏好",2600);
     }
 
     private void showMobileLink() {
@@ -2789,9 +2876,7 @@ public final class MainActivity extends Activity {
         button.setMinHeight(dp(42));
         button.setMinimumHeight(dp(42));
         button.setPadding(dp(TvDesign.ACTION_INSET), dp(7), dp(TvDesign.ACTION_INSET), dp(7));
-        button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},
-                {android.R.attr.state_focused},{android.R.attr.state_selected},{}},new int[]{MUTED,TEXT,ACCENT,TEXT}));
-        button.setBackground(controlBackground());
+        TvDesign.pill(button,false);
         return button;
     }
 

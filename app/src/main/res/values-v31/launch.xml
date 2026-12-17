@@ -1,6 +1,6 @@
 <resources>
 <style name="YingqiLaunch" parent="@android:style/Theme.Material.NoActionBar">
-    <item name="android:windowSplashScreenBackground">#18141D</item>
+    <item name="android:windowSplashScreenBackground">#09090B</item>
     <item name="android:windowSplashScreenAnimatedIcon">@drawable/yingqi_mark</item>
     <item name="android:windowBackground">@drawable/launch_screen</item>
     <item name="android:windowFullscreen">true</item>

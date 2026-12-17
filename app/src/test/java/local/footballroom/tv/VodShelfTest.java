@@ -31,6 +31,21 @@ public class VodShelfTest {
         assertEquals(1,copy.available(DEFAULTS).size());
         assertTrue(copy.available(Collections.singletonList(DEFAULTS.get(0))).isEmpty());
     }
+    @Test public void checkpointsPreserveOlderEpisodesAndLegacyProgress() throws Exception {
+        Film show=film(0,2026,"国产剧");
+        VodShelf shelf=new VodShelf("[]");
+        shelf.put(show,"第1集",300);
+        shelf.entries.get(show.key()).put("duration",1000);
+        shelf.checkpoint(show,"第2集",900,1000,true);
+        shelf.checkpoint(show,"第3集",175,500,false);
+        VodShelf copy=new VodShelf(shelf.json());
+        assertEquals(30,copy.watched(show,"第1集"));
+        assertEquals(100,copy.watched(show,"第2集"));
+        assertEquals(35,copy.watched(show,"第3集"));
+        assertEquals(0,copy.watched(show,"第4集"));
+        assertEquals(175,copy.entries.get(show.key()).getLong("ms"));
+    }
+
     @Test public void episodesMatchAcrossProviders() {
         assertEquals(1,VodShelf.match(Arrays.asList("01","02","04"),"第2集"));
         assertEquals(-1,VodShelf.match(Arrays.asList("第1集","第3集"),"02"));

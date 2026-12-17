@@ -38,7 +38,7 @@ final class ProfileBackup {
         p.danmaku=o.getBoolean("danmaku");
         p.reminders=o.getBoolean("reminders");
         p.color=o.getInt("color"); p.area=o.getInt("area"); p.theme=o.getInt("theme");
-        if(p.color<0 || p.color>3 || p.area<0 || p.area>2 || p.theme<0 || p.theme>2) throw new JSONException("option");
+        if(p.color<0 || p.color>3 || p.area<0 || p.area>2 || p.theme<0 || p.theme>TvDesign.DEFAULT_THEME) throw new JSONException("option");
         return p;
     }
 }

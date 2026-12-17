@@ -52,7 +52,19 @@ final class SportsCatalog {
         String phase="";
         String cover = "", homeScore = "", awayScore = "", competition;
 
+        String homeBadge="",awayBadge="";
+        void badges(JSONObject row,String base){
+            homeBadge=badge(row,base,"home","host");
+            awayBadge=badge(row,base,"away","guest");
+        }
+        private String badge(JSONObject row,String base,String side,String alias){
+            String url=str(row,side+"_team_logo",side+"_logo",side+"Logo",alias+"Logo",alias+"TeamLogo");
+            if(url.isEmpty())url=str(child(row,side+"_team"),"logo","logo_url","icon");
+            if(base.isEmpty())return url.startsWith("https://")?url:url.startsWith("//")?"https:"+url:"";
+            return absolute(base,url);
+        }
         void timing(JSONObject row,long start){
+            badges(row,"");
             kickoff=start;
             phase=str(row,"match_status_name","status_name","match_time_str","period_name");
             if(phase.length()>24)phase="";
@@ -424,6 +436,8 @@ final class SportsCatalog {
                 }
                 return streams;
             }), absolute(RAIN_ORIGIN, str(row,"cover","screenshot","coverUrl")), str(row,"hostScore"), str(row,"guestScore"));
+            Event item=events.get(str(row,"scheduleId"));
+            if(item!=null)item.badges(row,RAIN_ORIGIN);
         }
         return new ArrayList<>(events.values());
     }
@@ -453,6 +467,8 @@ final class SportsCatalog {
                 }
                 return streams;
             }), absolute(BALL74_ORIGIN, str(row,"thumbnail","cover")), str(row,"home_score"), str(row,"away_score"));
+            Event item=events.get(id);
+            if(item!=null)item.badges(row,BALL74_ORIGIN);
         }
         return new ArrayList<>(events.values());
     }

@@ -21,6 +21,7 @@ final class CinemaControls extends FrameLayout {
     private final DefaultTimeBar rail;
     private final LinearLayout actions;
     private final View episodes;
+    private View lastAction;
     private String film="",episode="",source="",quality="";
     private long sampled,bytes;
     private boolean scrubbing,remaining,failed;
@@ -31,7 +32,7 @@ final class CinemaControls extends FrameLayout {
         if (!isAttachedToWindow()) return;
         session.pause();
         show(false);
-        Toast.makeText(getContext(),"定时已到，已暂停播放",Toast.LENGTH_SHORT).show();
+        UiFeedback.show(getContext(),"定时已到，已暂停播放",2600);
     }
     private void timer() {
         int[] choices={0,15,30,45,60,90};
@@ -43,7 +44,7 @@ final class CinemaControls extends FrameLayout {
                     long delay=choices[i]*60000L;
                     sleepAt=delay==0?0:SystemClock.uptimeMillis()+delay;
                     if (delay>0) postDelayed(sleepNow,delay);
-                    Toast.makeText(getContext(),delay==0?"已取消定时":choices[i]+" 分钟后暂停",Toast.LENGTH_SHORT).show();
+                    UiFeedback.show(getContext(),delay==0?"已取消定时":choices[i]+" 分钟后暂停",2600);
                 }).show();
     }
     private final Runnable timeout=this::hide;
@@ -80,6 +81,39 @@ final class CinemaControls extends FrameLayout {
                 postDelayed(clearPreview,1400);
             },getHandler());
         }catch(IllegalArgumentException ignored){}
+    }
+    private void scrub(long at){
+        position.setText(stamp(at));
+        long duration=session.getDuration();
+        if(duration<=0)return;
+        float x=rail.getX()+rail.getWidth()*(float)at/duration;
+        float bound=Math.max(0,(getWidth()-preview.getWidth())/2f-d(12));
+        preview.setTranslationX(Math.max(-bound,Math.min(bound,x-getWidth()/2f)));
+        previewAt(at);
+    }
+    void episodeImage(ImageView target,String url,boolean playing){
+        if(!isAttachedToWindow()||!target.isAttachedToWindow())return;
+        target.setTag(url);
+        if(playing&&android.os.Build.VERSION.SDK_INT>=24&&video.getVideoSurfaceView() instanceof SurfaceView){
+            SurfaceView surface=(SurfaceView)video.getVideoSurfaceView();
+            if(!surface.getHolder().getSurface().isValid())return;
+            Bitmap frame=Bitmap.createBitmap(192,108,Bitmap.Config.ARGB_8888);
+            try{
+                android.view.PixelCopy.request(surface,frame,result->{
+                    if(result==android.view.PixelCopy.SUCCESS&&url.equals(target.getTag())&&target.isAttachedToWindow())
+                        target.setImageBitmap(frame);
+                },getHandler());
+            }catch(IllegalArgumentException ignored){}
+        }else if(!playing&&TvDesign.motion(getContext())){
+            int token=++frameId;
+            frames.execute(()->{
+                if(frameId!=token)return;
+                Bitmap frame=VodMedia.frame(url,30000);
+                if(frame!=null)post(()->{
+                    if(target.isAttachedToWindow()&&url.equals(target.getTag()))target.setImageBitmap(frame);
+                });
+            });
+        }
     }
     private void previewAt(long position){
         if(session.getCurrentMediaItem()==null||session.getCurrentMediaItem().localConfiguration==null)return;
@@ -195,23 +229,14 @@ final class CinemaControls extends FrameLayout {
         t.setFocusable(true);
         t.setMinWidth(d(56));
         t.setGravity(Gravity.CENTER);
-        boolean small=getResources().getConfiguration().screenWidthDp<550;
-        t.setPadding(d(small?9:16),0,d(small?9:16),0);
-        if(!small && android.os.Build.VERSION.SDK_INT>=23){
-            int icon=value.equals("播放")?R.drawable.ctrl_play:value.equals("选集")?R.drawable.ctrl_episodes:
-                    value.equals("换源")?R.drawable.ctrl_source:value.equals("播放与画面")?R.drawable.ctrl_picture:R.drawable.ctrl_volume;
-            t.setCompoundDrawablesRelativeWithIntrinsicBounds(icon,0,0,0);
-            t.setCompoundDrawablePadding(d(7));
-        }
-        StateListDrawable bg=new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused},surface(getContext(),ACCENT,0,21,0));
-        bg.addState(new int[]{android.R.attr.state_pressed},surface(getContext(),FOCUS,0,21,0));
-        bg.addState(new int[]{},surface(getContext(),0x44ffffff,0,21,0));
-        t.setBackground(bg);
-        t.setTextColor(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_focused},{}},
-                new int[]{0xff16101b,TEXT}));
+        t.setPadding(d(11),0,d(11),0);
+        int icon=value.equals("播放")?R.drawable.ctrl_play:value.equals("选集")?R.drawable.ctrl_episodes:
+                value.equals("换源")?R.drawable.ctrl_source:value.equals("播放与画面")?R.drawable.ctrl_picture:R.drawable.ctrl_volume;
+        TvDesign.pill(t,false);
         if(android.os.Build.VERSION.SDK_INT>=23)t.setCompoundDrawableTintList(t.getTextColors());
-        t.setOnClickListener(v->{renew();run.run();});
+        t.setOnFocusChangeListener((v,on)->{if(on){lastAction=v;renew();}});
+        TvDesign.control(t,icon);
+        t.setOnClickListener(v->{lastAction=v;renew();run.run();});
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,d(40));
         lp.rightMargin=d(8);
         actions.addView(t,lp);
@@ -230,16 +255,18 @@ final class CinemaControls extends FrameLayout {
         remaining=prefs.getBoolean("remaining",false);
         setOnClickListener(v->hide());
         boolean compact=getResources().getConfiguration().screenWidthDp<760;
-        int inset=d(compact?16:32);
+        int inset=d(compact?12:18);
         LinearLayout top=row();
-        top.setPadding(inset,d(18),inset,d(48));
+        top.setPadding(inset,d(14),inset,d(28));
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xe6000000,0x99000000,0}));
         ImageView back=new ImageView(c);
         back.setImageResource(R.drawable.cinema_back);
         back.setContentDescription("返回详情");
         back.setOnClickListener(v->close.run());
         back.setFocusable(false);
-        top.addView(back,d(34),d(44));
+        back.setBackground(overlay(c,22));
+        back.setPadding(d(8),d(8),d(8),d(8));
+        top.addView(back,d(42),d(42));
         LinearLayout titles=new LinearLayout(c);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(d(8),0,d(12),0);
@@ -250,19 +277,23 @@ final class CinemaControls extends FrameLayout {
         top.addView(titles,flex());
         network=label("",13,0xffede9f6,false);
         network.setPadding(0,0,d(20),0);
-        top.addView(network);
+        LinearLayout status=row();
+        status.setBackground(overlay(c,22));
+        status.setPadding(d(14),0,d(14),0);
+        status.addView(network);
         TextClock clock=new TextClock(c);
         clock.setFormat12Hour("HH:mm");
         clock.setFormat24Hour("HH:mm");
         clock.setTextSize(19);
         clock.setTextColor(Color.WHITE);
-        top.addView(clock);
+        status.addView(clock);
+        top.addView(status,-2,d(42));
         addView(top,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
 
         LinearLayout lower=new LinearLayout(c);
         lower.setOrientation(LinearLayout.VERTICAL);
-        lower.setPadding(inset,d(compact?24:58),inset,d(compact?12:23));
-        lower.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xf5000000,0xb0000000,0}));
+        lower.setBackground(overlay(c,28));
+        lower.setPadding(d(8),0,d(8),d(6));
         LinearLayout time=row();
         position=label("00:00",14,TEXT,true);
         end=label("--:--",14,TEXT,false);
@@ -272,19 +303,23 @@ final class CinemaControls extends FrameLayout {
         preview=new ImageView(c);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setVisibility(GONE);
-        preview.setBackgroundColor(Color.BLACK);
-        rail=new DefaultTimeBar(c);
+        preview.setBackground(surface(c,Color.BLACK,WHITE,14,1));
+        preview.setClipToOutline(true);
+        preview.setElevation(d(6));
+        preview.setPadding(d(2),d(2),d(2),d(2));
+        rail=(DefaultTimeBar)LayoutInflater.from(c).inflate(R.layout.cinema_progress,time,false);
         rail.setFocusable(false);
         rail.setPlayedColor(ACCENT);
         rail.setScrubberColor(Color.WHITE);
-        rail.setBufferedColor(0xaaffffff);
-        rail.setUnplayedColor(0x47ffffff);
+        rail.setBufferedColor(0x99ffffff);
+        rail.setUnplayedColor(0x35ffffff);
         rail.addListener(new TimeBar.OnScrubListener(){
-            public void onScrubStart(TimeBar bar,long at){scrubbing=true;removeCallbacks(timeout);position.setText(stamp(at));}
-            public void onScrubMove(TimeBar bar,long at){previewAt(at);position.setText(stamp(at));}
+            public void onScrubStart(TimeBar bar,long at){scrubbing=true;removeCallbacks(timeout);scrub(at);}
+            public void onScrubMove(TimeBar bar,long at){scrub(at);}
             public void onScrubStop(TimeBar bar,long at,boolean cancel){
                 scrubbing=false;
                 if (!cancel&&isAttachedToWindow()) {awaitingSeek=SystemClock.uptimeMillis();session.seekTo(at);}
+                else dismissPreview();
                 renew();
             }
         });
@@ -294,7 +329,7 @@ final class CinemaControls extends FrameLayout {
         lower.addView(time,-1,d(40));
         actions=row();
         play=action("播放",this::toggle);
-        play.setMinWidth(d(72));
+        play.setMinWidth(d(42));
         episodes=action("选集",chooseEpisode);
         action("换源",chooseSource);
         actions.addView(new View(c),new LinearLayout.LayoutParams(0,1,1));
@@ -306,7 +341,9 @@ final class CinemaControls extends FrameLayout {
         scroll.setFillViewport(true);scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(actions,-2,d(42));
         lower.addView(scroll,-1,d(42));
-        addView(lower,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        FrameLayout.LayoutParams dock=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+        dock.setMargins(inset,0,inset,d(12));
+        addView(lower,dock);
         FrameLayout.LayoutParams thumb=new FrameLayout.LayoutParams(d(192),d(108),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         thumb.bottomMargin=d(125);
         addView(preview,thumb);
@@ -323,9 +360,7 @@ final class CinemaControls extends FrameLayout {
         w.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         w.setLayout(Math.min(d(365),getWidth()*3/4),-2);
         w.setDimAmount(.18f);
-        WindowManager.LayoutParams lp=w.getAttributes();
-        lp.x=d(18);
-        w.setAttributes(lp);
+        TvDesign.slideIn(w,d(18));
     }
 
     private String trimLabel(String key){
@@ -343,12 +378,15 @@ final class CinemaControls extends FrameLayout {
                 "跳过片头        "+trimLabel("intro."),"跳过片尾        "+trimLabel("outro."),
                 "自动连播        "+(autoplay?"开启":"关闭"),
                 "亮度               "+(brightness<0?"系统默认":Math.round(brightness*100)+"%"),
-                "定时暂停        "+(left==0?"关闭":((left+59999)/60000)+" 分钟")};
+                "定时暂停        "+(left==0?"关闭":((left+59999)/60000)+" 分钟"),"播放信息"};
         menu("播放与画面",items,i->{
             switch(i){
                 case 0:
-                    String[] rates={"0.75","1.0","1.25","1.5","1.75","2.0"};
-                    menu("播放速度",rates,n->{
+                    String[] rates={"0.5","0.75","1.0","1.25","1.5","1.75","2.0"};
+                    String[] labels=new String[rates.length];
+                    for(int n=0;n<rates.length;n++)labels[n]=rates[n]+"×"+
+                            (Float.parseFloat(rates[n])==session.getPlaybackParameters().speed?"     ✓ 当前":"");
+                    menu("播放速度",labels,n->{
                         float rate=Float.parseFloat(rates[n]);
                         session.setPlaybackSpeed(rate);
                         prefs.edit().putFloat("vodSpeed."+identity,rate).apply();
@@ -365,10 +403,11 @@ final class CinemaControls extends FrameLayout {
                 case 4:
                     prefs.edit().putBoolean("autoplay",!autoplay).apply();
                     session.setPauseAtEndOfMediaItems(autoplay);
-                    Toast.makeText(getContext(),autoplay?"已关闭连播":"已开启连播",Toast.LENGTH_SHORT).show();
+                    UiFeedback.show(getContext(),autoplay?"已关闭连播":"已开启连播",2600);
                     break;
                 case 5:adjust(true);break;
                 case 6:timer();break;
+                case 7:new PlaybackInfo((android.app.Activity)getContext(),session,transfer);break;
             }
         });
     }
@@ -387,12 +426,9 @@ final class CinemaControls extends FrameLayout {
     private void refreshLabels(){
         title.setText(film+"   "+episode);
         Format fmt=session.getVideoFormat();
-        String fps=fmt!=null&&fmt.frameRate>0?"   "+Math.round(fmt.frameRate)+" fps":"";
         String hdr=fmt!=null&&fmt.colorInfo!=null&&(fmt.colorInfo.colorTransfer==C.COLOR_TRANSFER_ST2084
                 ||fmt.colorInfo.colorTransfer==C.COLOR_TRANSFER_HLG)?"   HDR":"";
-        String codec=fmt==null?"":fmt.codecs!=null?fmt.codecs:fmt.sampleMimeType==null?"":fmt.sampleMimeType;
-        String rate=fmt!=null&&fmt.bitrate>0?String.format(Locale.ROOT,"  %.1f Mbps",fmt.bitrate/1000000f):"";
-        subtitle.setText((session.getPlaybackParameters().speed==1f?"":session.getPlaybackParameters().speed+"×   ")+source+(quality.isEmpty()?"":"   ·   "+quality)+fps+hdr+"   "+codec+rate);
+        subtitle.setText((session.getPlaybackParameters().speed==1f?"":session.getPlaybackParameters().speed+"×   ")+source+(quality.isEmpty()?"":"   ·   "+quality)+hdr);
     }
     static String stamp(long ms){
         long s=Math.max(0,ms)/1000;
@@ -407,11 +443,11 @@ final class CinemaControls extends FrameLayout {
         if (!scrubbing) {rail.setPosition(at);position.setText(stamp(at));}
         end.setText(duration<=0?"--:--":remaining?"−"+stamp(duration-at):stamp(duration));
         int icon=session.getPlayWhenReady()&&!failed&&session.getPlaybackState()!=Player.STATE_ENDED?R.drawable.ctrl_pause:R.drawable.ctrl_play;
-        if(android.os.Build.VERSION.SDK_INT>=23&&getResources().getConfiguration().screenWidthDp>=550&&!Integer.valueOf(icon).equals(play.getTag())){
+        if(android.os.Build.VERSION.SDK_INT>=23&&!getResources().getBoolean(R.bool.mobile_app)&&!Integer.valueOf(icon).equals(play.getTag())){
             play.setCompoundDrawablesRelativeWithIntrinsicBounds(icon,0,0,0);
             play.setTag(icon);
         }
-        play.setText(failed?"重试":session.getPlaybackState()==Player.STATE_ENDED?"重播":session.getPlayWhenReady()?"暂停":"播放");
+        TvDesign.controlLabel(play,failed?"重试":session.getPlaybackState()==Player.STATE_ENDED?"重播":session.getPlayWhenReady()?"暂停":"播放");
 
         long now=SystemClock.elapsedRealtime(),total=transfer.bytes();
         if (now-sampled>=450){
@@ -427,14 +463,17 @@ final class CinemaControls extends FrameLayout {
     }
     void show(boolean focus){
         setVisibility(VISIBLE);
-        if (focus && !episodes.requestFocus()) post(()->{if(isShown())episodes.requestFocus();});
+        if(focus){
+            View target=failed?play:lastAction!=null&&lastAction.isShown()?lastAction:episodes;
+            if(!target.requestFocus())post(()->{if(isShown())target.requestFocus();});
+        }
         removeCallbacks(ticker);
         ticker.run();
         renew();
     }
     void hide(){
         removeCallbacks(timeout);removeCallbacks(ticker);
-        setVisibility(GONE);video.requestFocus();
+        awaitingSeek=0;dismissPreview();setVisibility(GONE);video.requestFocus();
     }
     void error(){
         failed=true;
@@ -463,6 +502,7 @@ final class CinemaControls extends FrameLayout {
         if (session.isCurrentMediaItemSeekable()) {
             long at=Math.max(0,session.getCurrentPosition()+delta);
             if (session.getDuration()>0) at=Math.min(at,session.getDuration());
+            preview.setTranslationX(0);
             awaitingSeek=SystemClock.uptimeMillis();
             if(android.os.Build.VERSION.SDK_INT<24)previewAt(at);
             else {

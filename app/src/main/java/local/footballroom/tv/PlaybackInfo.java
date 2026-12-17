@@ -42,7 +42,8 @@ final class PlaybackInfo implements Runnable {
         String speed=last==0 || elapsed<=0?"—":String.format(Locale.ROOT,"%.0f KB/s",(total-bytes)*1000.0/elapsed/1024);
         String size=format!=null && format.width>0 && format.height>0 ? format.width+" × "+format.height : "—";
         String bitrate=format!=null && format.bitrate>0?String.format(Locale.ROOT,"%.2f Mbps",format.bitrate/1e6):"来源未提供";
-        view.setText("分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
+        String codec=format==null?"—":format.codecs!=null?format.codecs:String.valueOf(format.sampleMimeType);
+        view.setText("视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
                 "\n接收速度    "+speed+"\n已缓冲    "+player.getTotalBufferedDuration()/1000.0+" 秒");
         last=now; bytes=total; frames=rendered;
         view.postDelayed(this,1000);

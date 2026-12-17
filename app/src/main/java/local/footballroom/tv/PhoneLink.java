@@ -83,7 +83,7 @@ final class PhoneLink extends NanoHTTPD {
                 return page(Response.Status.BAD_REQUEST, "收藏名称无效", "收藏名称请使用单行，不超过 80 个字符。");
             }
             receiver.save(url,name);
-            return page(Response.Status.OK, "已保存到电视", "可以继续添加，也可以回到电视打开直播链接。");
+            return page(Response.Status.OK, "已保存到电视", "<p>回到电视即可打开直播链接。</p><a href='?'>继续添加</a>");
         } catch (Exception ex) {
             return page(Response.Status.BAD_REQUEST, "无法添加", "请回到扫码页面重新填写。");
         }
@@ -91,13 +91,7 @@ final class PhoneLink extends NanoHTTPD {
 
     private Response page(Response.Status status, String title, String body) {
         Response response = NanoHTTPD.newFixedLengthResponse(status, "text/html; charset=utf-8",
-                "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
-                + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                + "<title>" + pageTitle + "</title><style>body{background:#18141d;color:#fbf4ff;font:16px system-ui,sans-serif;margin:0;padding:20px}"
-                + "main{max-width:440px;margin:8vh auto;background:#27212f;border:1px solid #493e54;padding:24px;border-radius:20px}h1{margin-top:0}p{color:#c1b6cd;line-height:1.55}label{display:block;margin-bottom:8px}"
-                + "input,button{font:inherit;box-sizing:border-box;width:100%;padding:14px;border-radius:10px;margin:0 0 14px}input{background:#18141d;border:1px solid #756486;color:#fbf4ff}"
-                + "button{background:#e1b8ff;color:#2e1e38;border:0;font-weight:700}</style><main><h1>" + title
-                + "</h1>" + body + "</main></html>");
+                PhonePage.render(pageTitle,title,body));
         response.addHeader("Cache-Control", "no-store");
         response.addHeader("Referrer-Policy", "no-referrer");
         return response;

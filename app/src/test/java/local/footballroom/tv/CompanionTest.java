@@ -24,6 +24,13 @@ public class CompanionTest {
         assertEquals(1,out.area);
         assertEquals(3,out.color);
     }
+    @Test public void backupPreservesDefaultAndLegacyThemes() throws Exception {
+        for(int theme=0;theme<=TvDesign.DEFAULT_THEME;theme++){
+            ProfileBackup p=new ProfileBackup();
+            p.theme=theme;
+            assertEquals(theme,ProfileBackup.parse(p.json()).theme);
+        }
+    }
     @Test(expected=JSONException.class) public void invalidSettingsRejected() throws Exception {
         ProfileBackup p=new ProfileBackup(); p.theme=8;
         ProfileBackup.parse(p.json());

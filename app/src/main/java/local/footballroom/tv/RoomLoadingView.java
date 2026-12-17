@@ -42,10 +42,8 @@ final class RoomLoadingView extends LinearLayout {
         setOrientation(VERTICAL);
         setGravity(Gravity.CENTER_HORIZONTAL);
         setPadding(dp(context,14),dp(context,14),dp(context,14),dp(context,11));
-        setBackground(surface(context,PANEL,BORDER,18,1));
-        ProgressBar spinner = new ProgressBar(context);
-        spinner.setIndeterminate(true);
-        spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        setBackground(TvDesign.overlay(context,25));
+        UiFeedback.Spinner spinner=new UiFeedback.Spinner(context);
         spinner.setContentDescription("正在加载视频");
         addView(spinner,new LayoutParams(dp(context,34),dp(context,34)));
         speed = text(context,"— KB/s",14,TEXT);
