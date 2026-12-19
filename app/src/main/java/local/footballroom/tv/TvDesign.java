@@ -26,19 +26,20 @@ final class TvDesign {
         glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         glow.setGradientCenter(.25f,-.30f);
         glow.setGradientRadius(v.getResources().getDisplayMetrics().widthPixels*.88f);
-        glow.setColors(new int[]{SELECTED, BG==0xff09090b?0xff141416:BG==0xff08090e?0xff141322:0xff101c29,BG});
+        glow.setColors(new int[]{SELECTED, light?0xfff6f8fe:BG==0xff09090b?0xff141416:BG==0xff08090e?0xff141322:0xff101c29,BG});
         v.setBackground(glow);
     }
     static GradientDrawable glass(Context c,int radius){
         GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xed000000 | ((PANEL+0x101010)&0xffffff),PANEL});
+                new int[]{light?0xfaffffff:0xed000000 | ((PANEL+0x101010)&0xffffff),PANEL});
         g.setCornerRadius(dp(c,radius));
         g.setStroke(1,0x29ffffff);
         return g;
     }
     static GradientDrawable overlay(Context c,int radius){
         GradientDrawable panel=glass(c,radius);
-        panel.setAlpha(226);
+        panel.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+        panel.setColors(new int[]{light?0xf5ffffff:0xe6000000|(PANEL&0xffffff),light?0xe8e6eef9:0xf5000000|(BG&0xffffff)});
         return panel;
     }
 
@@ -59,7 +60,7 @@ final class TvDesign {
     }
 
     static boolean motion(Context c){
-        return !((android.app.ActivityManager)c.getSystemService(Context.ACTIVITY_SERVICE)).isLowRamDevice()
+        return !c.getSharedPreferences("kickoff",Context.MODE_PRIVATE).getBoolean("lite",false) && !((android.app.ActivityManager)c.getSystemService(Context.ACTIVITY_SERVICE)).isLowRamDevice()
                 && (android.os.Build.VERSION.SDK_INT<26||android.animation.ValueAnimator.areAnimatorsEnabled());
     }
     static void searchField(android.widget.EditText field){
@@ -147,12 +148,12 @@ final class TvDesign {
         b.setGravity(android.view.Gravity.CENTER);
         b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},
                 {android.R.attr.state_focused},{android.R.attr.state_pressed},{android.R.attr.state_selected},{}},
-                new int[]{0x80ffffff,INK,INK,TEXT,quiet?0xffcecdd8:TEXT}));
+                new int[]{light?0xff737784:0x80ffffff,light?WHITE:INK,INK,WHITE,quiet?MUTED:TEXT}));
         StateListDrawable bg=new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused},surface(c,WHITE,0,32,0));
+        bg.addState(new int[]{android.R.attr.state_focused},surface(c,light?FOCUS:WHITE,0,32,0));
         bg.addState(new int[]{android.R.attr.state_pressed},surface(c,0xffdbdbe4,0,32,0));
         bg.addState(new int[]{android.R.attr.state_selected},surface(c,FOCUS,0,32,0));
-        bg.addState(new int[]{},surface(c,quiet?0:0x1affffff,0,32,0));
+        bg.addState(new int[]{},surface(c,quiet?0:light?0x14002450:0x1affffff,0,32,0));
         b.setBackground(bg);
     }
     static void controlLabel(TextView button,String title){
@@ -191,8 +192,20 @@ final class TvDesign {
     static final int DEFAULT_THEME=3;
     static int BG,PANEL,BORDER,TEXT=WHITE,MUTED,ACCENT,LIVE=0xffffbc88,FOCUS,SELECTED;
     static { apply(DEFAULT_THEME); }
+    static boolean light;
+    static boolean day(){
+        int hour=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        return dayAt(hour);
+    }
+    static boolean dayAt(int hour){
+        return hour>=7&&hour<19;
+    }
     static void apply(int index) {
-        int[] palette= index==DEFAULT_THEME ? new int[]{0xff09090b,0xff222225,0xff424245,0xff72baff,0xff006bd6,0xff292b30,0xffc2c2c7}
+        if(index==5)index=day()?4:DEFAULT_THEME;
+        light=index==4;
+        TEXT=light?INK:WHITE;
+        LIVE=light?0xffab421e:0xffffbc88;
+        int[] palette= light?new int[]{0xffedf1f7,0xffffffff,0xffcad3de,0xff005ebd,0xff0065c7,0xffd4e7ff,0xff526070}:index==DEFAULT_THEME ? new int[]{0xff09090b,0xff222225,0xff424245,0xff72baff,0xff006bd6,0xff292b30,0xffc2c2c7}
                 : index==1 ? new int[]{0xff0e1721,0xff182939,0xff375570,0xff99d8ff,0xff28567e,0xff203e56,0xffb5cddd}
                 : index==2 ? new int[]{0xff000000,0xff101010,0xff363636,0xffbeefda,0xff295448,0xff18352b,0xffbababa}
                 : new int[]{0xff08090e,0xff222229,0xff404049,0xffd2bbff,0xff7257bc,0xff433463,0xffbcbac9};

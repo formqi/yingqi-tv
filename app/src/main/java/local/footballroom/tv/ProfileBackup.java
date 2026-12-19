@@ -8,11 +8,16 @@ final class ProfileBackup {
     final Set<String> teams=new LinkedHashSet<>();
     boolean danmaku,reminders;
     int color,area,theme;
+    static final String[] CHAT={"chatAlpha","chatSize","chatSpeed","chatFilter"};
+    static final String[] SWITCHES={"silentPreview","lite","resumeStation","frequent","anchorAlerts","replays"};
+    final Map<String,Integer> levels=new LinkedHashMap<>();
+    final Map<String,Boolean> switches=new LinkedHashMap<>();
 
     String json() throws JSONException {
         String text=new JSONObject().put("yingqi",1).put("links",new JSONObject(links))
                 .put("teams",new JSONArray(teams)).put("danmaku",danmaku).put("reminders",reminders)
-                .put("color",color).put("area",area).put("theme",theme).toString();
+                .put("color",color).put("area",area).put("theme",theme)
+                .put("levels",new JSONObject(levels)).put("switches",new JSONObject(switches)).toString();
         if(text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>131072) throw new JSONException("size");
         return text;
     }
@@ -38,7 +43,18 @@ final class ProfileBackup {
         p.danmaku=o.getBoolean("danmaku");
         p.reminders=o.getBoolean("reminders");
         p.color=o.getInt("color"); p.area=o.getInt("area"); p.theme=o.getInt("theme");
-        if(p.color<0 || p.color>3 || p.area<0 || p.area>2 || p.theme<0 || p.theme>TvDesign.DEFAULT_THEME) throw new JSONException("option");
+        if(p.color<0 || p.color>3 || p.area<0 || p.area>2 || p.theme<0 || p.theme>5) throw new JSONException("option");
+        JSONObject levels=o.optJSONObject("levels"),switches=o.optJSONObject("switches");
+        if(levels!=null)for(String key:new String[]{"chatAlpha","chatSize","chatSpeed","chatFilter","previewTime","refreshMinutes"}){
+            if(!levels.has(key))continue;
+            Object rawValue=levels.get(key);
+            if(!(rawValue instanceof Integer))throw new JSONException("level");
+            int value=(Integer)rawValue;
+            if(key.equals("refreshMinutes")?!Arrays.asList(0,2,5,10,15).contains(value):
+                    value<0||value>(key.equals("chatFilter")?1:2))throw new JSONException("level");
+            p.levels.put(key,value);
+        }
+        if(switches!=null)for(String key:SWITCHES)if(switches.has(key))p.switches.put(key,switches.getBoolean(key));
         return p;
     }
 }

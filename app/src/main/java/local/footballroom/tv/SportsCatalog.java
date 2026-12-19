@@ -52,13 +52,14 @@ final class SportsCatalog {
         String phase="";
         String cover = "", homeScore = "", awayScore = "", competition;
 
-        String homeBadge="",awayBadge="";
+        String homeBadge="",awayBadge="",leagueBadge="";
         void badges(JSONObject row,String base){
+            leagueBadge=badge(row,base,"league","competition");
             homeBadge=badge(row,base,"home","host");
             awayBadge=badge(row,base,"away","guest");
         }
         private String badge(JSONObject row,String base,String side,String alias){
-            String url=str(row,side+"_team_logo",side+"_logo",side+"Logo",alias+"Logo",alias+"TeamLogo");
+            String url=str(row,side+"_team_logo",side+"_logo",side+"Logo",alias+"Logo",alias+"TeamLogo",alias+"_logo");
             if(url.isEmpty())url=str(child(row,side+"_team"),"logo","logo_url","icon");
             if(base.isEmpty())return url.startsWith("https://")?url:url.startsWith("//")?"https:"+url:"";
             return absolute(base,url);

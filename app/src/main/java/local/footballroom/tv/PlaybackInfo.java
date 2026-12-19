@@ -43,8 +43,11 @@ final class PlaybackInfo implements Runnable {
         String size=format!=null && format.width>0 && format.height>0 ? format.width+" × "+format.height : "—";
         String bitrate=format!=null && format.bitrate>0?String.format(Locale.ROOT,"%.2f Mbps",format.bitrate/1e6):"来源未提供";
         String codec=format==null?"—":format.codecs!=null?format.codecs:String.valueOf(format.sampleMimeType);
+        long delay=player.getCurrentLiveOffset();
+        String latency=delay<0?"未知":String.format(Locale.ROOT,"%.1f 秒",delay/1000.0);
         view.setText("视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
-                "\n接收速度    "+speed+"\n已缓冲    "+player.getTotalBufferedDuration()/1000.0+" 秒");
+                "\n接收速度    "+speed+"\n已缓冲    "+player.getTotalBufferedDuration()/1000.0+" 秒\n直播延迟    "+latency+
+                "\n累计丢帧    "+(counters==null?"—":counters.droppedBufferCount));
         last=now; bytes=total; frames=rendered;
         view.postDelayed(this,1000);
     }

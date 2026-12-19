@@ -21,13 +21,41 @@ final class MatchCard extends FrameLayout {
     void artReady(){if(hasFocus()&&refreshArt!=null)refreshArt.run();}
     void onArtwork(Runnable callback){refreshArt=callback;}
     android.graphics.Bitmap artwork(){return image.poster();}
-    int tone(){return image.tone();}
+    private int teamTone;
+    int tone(){return teamTone==0?image.tone():teamTone;}
+    private void sample(android.graphics.Bitmap crest){
+        if(teamTone!=0)return;
+        float[] hsv=new float[3];
+        int[] bins=new int[24];
+        int peak=0;
+        for(int y=0;y<crest.getHeight();y+=Math.max(1,crest.getHeight()/12))
+            for(int x=0;x<crest.getWidth();x+=Math.max(1,crest.getWidth()/12)){
+                int pixel=crest.getPixel(x,y);
+                if(android.graphics.Color.alpha(pixel)<180)continue;
+                android.graphics.Color.colorToHSV(pixel,hsv);
+                if(hsv[1]<.38f||hsv[2]<.3f)continue;
+                int bin=(int)(hsv[0]/15)%24;
+                if(++bins[bin]>peak){
+                    peak=bins[bin];
+                    teamTone=android.graphics.Color.HSVToColor(new float[]{bin*15+7,.58f,.72f});
+                }
+            }
+        if(teamTone!=0)artReady();
+    }
     private String points="";
     private final List<TextView> numbers=new ArrayList<>();
     private TextView live;
     private android.view.TextureView preview;
     private View shade;
     String score(){return points;}
+    void updateScore(SportsCatalog.Event e){
+        String next=e.homeScore+"|"+e.awayScore+"|";
+        if(numbers.size()!=2||next.equals(points))return;
+        points=next;
+        numbers.get(0).setText(e.homeScore);numbers.get(1).setText(e.awayScore);
+        setContentDescription(e.title+" "+e.homeScore+" "+e.awayScore+" "+e.detail);
+        flashScore();
+    }
     void flashScore(){for(TextView number:numbers)TvDesign.pulse(number);}
     android.view.TextureView attachPreview(){
         preview=new android.view.TextureView(getContext());
@@ -92,6 +120,12 @@ final class MatchCard extends FrameLayout {
             if(clock.isEmpty())clock=start.group();
             matchTitle=start.replaceFirst(" ").trim();
         }
+        if(!first.leagueBadge.isEmpty()){
+            Badge leagueIcon=new Badge(c,"");
+            LinearLayout.LayoutParams icon=new LinearLayout.LayoutParams(d(18),d(18));
+            icon.rightMargin=d(5);top.addView(leagueIcon,icon);
+            posters.load(first.leagueBadge,leagueIcon);
+        }
         top.addView(compactLabel(c,(followed?"★  ":"")+league,12,0xffced1db,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!clock.isEmpty()){
             TextView time=compactLabel(c,clock,12,WHITE,true);
@@ -131,7 +165,7 @@ final class MatchCard extends FrameLayout {
         stack.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         stack.addView(compactLabel(c,sources,12,0xffc9cad8,false));
     }
-    private static final class Badge extends TextView implements PosterCache.Target {
+    private final class Badge extends TextView implements PosterCache.Target {
         Badge(Context c,String name){
             super(c);
             String key=name.trim();
@@ -142,8 +176,10 @@ final class MatchCard extends FrameLayout {
             setClipToOutline(true);
         }
         public void show(android.graphics.Bitmap bitmap){
+            if(getText().length()>0 && !getText().toString().equals("·"))sample(bitmap);
             setText("");
             android.graphics.drawable.BitmapDrawable crest=new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
+            crest.setFilterBitmap(true);
             setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
                     surface(getContext(),WHITE,0,14,0),crest}));
         }
@@ -152,9 +188,9 @@ final class MatchCard extends FrameLayout {
         LinearLayout row=new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         Badge badge=new Badge(getContext(),name);
-        row.addView(badge,d(23),d(23));
+        row.addView(badge,d(26),d(26));
         if(!url.isEmpty())posters.load(url,badge);
-        TextView team=compactLabel(getContext(),name.trim(),17,WHITE,true);
+        TextView team=compactLabel(getContext(),name.trim(),getResources().getConfiguration().screenWidthDp<820?15:17,WHITE,true);
         team.setPadding(d(8),0,0,0);
         team.setShadowLayer(d(4),0,1,0xaa000000);
         row.addView(team,new LinearLayout.LayoutParams(0,-2,1));

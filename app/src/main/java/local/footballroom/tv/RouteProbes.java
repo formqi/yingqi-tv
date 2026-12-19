@@ -11,6 +11,38 @@ final class RouteProbes {
         qualityWork=work;
         this.routes=routes;
     }
+    private final Map<String,Long> checked=new ConcurrentHashMap<>();
+    boolean prepared(List<LiveSource.Stream> candidates){
+        long now=SystemClock.elapsedRealtime();
+        candidates.sort((a,b)->Long.compare(checked.getOrDefault(b.url,0L),checked.getOrDefault(a.url,0L)));
+        return !candidates.isEmpty()&&now<checked.getOrDefault(candidates.get(0).url,0L);
+    }
+    void warmStation(TelevisionChannels.Station station){
+        for(String address:station.addresses){
+            if(Thread.currentThread().isInterrupted())return;
+            try{
+                for(LiveSource.Stream stream:LiveSource.streams(address)){
+                    if(Thread.currentThread().isInterrupted())return;
+                    if(checked.getOrDefault(stream.url,0L)>SystemClock.elapsedRealtime())return;
+                    if(LineQuality.probeNetworkSpeed(stream)>0){
+                        long now=SystemClock.elapsedRealtime();
+                        checked.entrySet().removeIf(e->e.getValue()<now);
+                        checked.put(stream.url,now+45000);
+                        return;
+                    }
+                }
+            }catch(Exception ignored){}
+        }
+    }
+    Map<LiveSource.Stream,LineQuality> known(List<LiveSource.Stream> streams){
+        Map<LiveSource.Stream,LineQuality> found=new LinkedHashMap<>();
+        for(LiveSource.Stream stream:streams){
+            LineQuality q=routes.lookup(stream,SystemClock.elapsedRealtime());
+            if(q!=null)found.put(stream,q);
+        }
+        return found;
+    }
+
     void orderTelevisionLines(List<LiveSource.Stream> candidates) throws Exception {
         if (candidates.size() < 2) return;
         ExecutorCompletionService<Map.Entry<LiveSource.Stream, Long>> probes =

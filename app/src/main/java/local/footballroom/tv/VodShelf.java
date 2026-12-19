@@ -95,7 +95,7 @@ final class VodShelf {
         if (saved.isEmpty()) return -1;
         int index=labels.indexOf(saved);
         if (index>=0) return index;
-        if (labels.size()==1 && saved.matches("(?i)HD|正片|高清|全集|[0-9]+p")) return 0;
+        if (labels.size()==1 && labels.get(0).matches("(?i)HD|正片|高清|全集|[0-9]+p|蓝光|超清") && saved.matches("(?i)HD|正片|高清|全集|[0-9]+p")) return 0;
         String num=number(saved);
         if (!num.isEmpty()) for (int i=0;i<labels.size();i++)
             if (num.equals(number(labels.get(i)))) return i;

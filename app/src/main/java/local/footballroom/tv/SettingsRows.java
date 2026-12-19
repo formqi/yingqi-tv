@@ -22,15 +22,19 @@ final class SettingsRows {
         parent.addView(label);
     }
     static void action(LinearLayout parent,String name,String value,Runnable click){
+        action(parent,name,value,detail->click.run());
+    }
+    static LinearLayout action(LinearLayout parent,String name,String value,java.util.function.Consumer<TextView> click){
         Context c=parent.getContext();
         LinearLayout row=new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(c,15),0,dp(c,14),0);
         row.setFocusable(true);
-        row.setOnClickListener(v->click.run());
+
         TextView label=compactLabel(c,name,16,TEXT,false);
         TextView detail=compactLabel(c,value,14,MUTED,false);
         detail.setMaxWidth(dp(c,140));
+        row.setOnClickListener(v->click.accept(detail));
         TextView arrow=compactLabel(c,"  ›",22,MUTED,false);
         row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(detail);
@@ -44,6 +48,7 @@ final class SettingsRows {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(c,46));
         lp.bottomMargin=dp(c,4);
         parent.addView(row,lp);
+        return row;
     }
     static final class Toggle extends CompoundButton {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);

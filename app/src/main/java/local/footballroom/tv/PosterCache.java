@@ -70,6 +70,7 @@ final class PosterCache {
         }
     }
 
+    void trim(){images.trimToSize(images.maxSize()/3);}
     void close() {
         worker.shutdownNow();
         pending.clear();

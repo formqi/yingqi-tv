@@ -30,13 +30,24 @@ final class DanmakuLanes {
     private final PriorityQueue<KqtDanmaku.Message> waiting = new PriorityQueue<>(
             16, Comparator.comparingLong(message -> message.sentAt));
     private final Map<String, Long> seen = new LinkedHashMap<>();
+    long crossing=CROSS_SCREEN_MS;
+    boolean filter;
+    private final Map<String,Long> recent=new LinkedHashMap<>();
     private float[] blocked=new float[16];
     private final List<Item> active = new ArrayList<>();
 
     void submit(List<KqtDanmaku.Message> batch, long now) {
         seen.entrySet().removeIf(entry -> entry.getValue() < now - 120000);
         for (KqtDanmaku.Message item : batch) {
-            if (seen.putIfAbsent(item.id, item.sentAt) == null) waiting.add(item);
+            if(seen.putIfAbsent(item.id,item.sentAt)!=null)continue;
+            if(filter){
+                String key=item.text.trim();
+                Long last=recent.get(key);
+                if(last!=null && Math.abs(item.sentAt-last)<6000)continue;
+                recent.put(key,item.sentAt);
+                if(recent.size()>300)recent.remove(recent.keySet().iterator().next());
+            }
+            waiting.add(item);
         }
         while (seen.size() > 500) seen.remove(seen.keySet().iterator().next());
         while (waiting.size() > 150) waiting.poll();
@@ -49,7 +60,7 @@ final class DanmakuLanes {
     void advance(long videoTime, long motionTime, float speed, int laneCount, float gap, Measure measure) {
         for (int i = active.size() - 1; i >= 0; i--) {
             Item item = active.get(i);
-            if ((motionTime - item.started - CROSS_SCREEN_MS) * speed >= item.width) active.remove(i);
+            if ((motionTime - item.started - crossing) * speed >= item.width) active.remove(i);
         }
         if(waiting.isEmpty()||laneCount<=0||speed<=0)return;
         if(blocked.length<laneCount)blocked=new float[laneCount];
@@ -76,7 +87,7 @@ final class DanmakuLanes {
 
     void clear() {
         waiting.clear();
-        seen.clear();
+        seen.clear(); recent.clear();
         active.clear();
     }
 }

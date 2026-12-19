@@ -148,6 +148,8 @@ final class VodCatalog {
     }
 
     static class Film {
+        final String updated,premiere,added;
+        final long daily;
         final Source source;
         final String title,id,meta,year,type,poster,banner,remark,cast,summary,region,score,director,photos;
         String key() { return title.replace(" ","")+"|"+year+"|"+category(type); }
@@ -156,10 +158,14 @@ final class VodCatalog {
             return new JSONObject().put("vod_name",title).put("vod_id",id).put("vod_year",year)
                     .put("type_name",type).put("vod_pic",poster).put("vod_pic_slide",banner).put("vod_remarks",remark)
                     .put("vod_actor",cast).put("vod_content",summary).put("vod_area",region)
-                    .put("vod_director",director).put("vod_actor_pic",photos).put("vod_score",score).put("site",source.url);
+                    .put("vod_director",director).put("vod_actor_pic",photos).put("vod_score",score).put("vod_pubdate",premiere).put("vod_time_add",added).put("vod_time",updated).put("vod_hits_day",daily).put("site",source.url);
         }
         Film(Source source,JSONObject obj) {
             this.source=source;
+            updated=obj.optString("vod_time");
+            premiere=obj.optString("vod_pubdate").trim();
+            added=obj.optString("vod_time_add").trim();
+            daily=obj.optLong("vod_hits_day",0);
             title=obj.optString("vod_name").trim();
             id=obj.optString("vod_id").trim();
             year=obj.optString("vod_year").trim();

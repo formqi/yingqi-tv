@@ -43,8 +43,10 @@ public final class VodActivity extends Activity {
             for (Iterator<Source> it=custom.iterator();it.hasNext();)
                 if (builtin.url.equals(it.next().url)) it.remove();
         sources.addAll(active(custom,disabled,extraSites));
+        TvDesign.apply(getSharedPreferences("kickoff",MODE_PRIVATE).getInt("theme",DEFAULT_THEME));
         buildHome();
         refreshHeat();
+        if(getIntent().getBooleanExtra("updates",false)){library(1);updatesOnly=true;render(true);}
         if(getIntent().hasExtra("replay"))try{
             JSONObject row=new JSONObject(getIntent().getStringExtra("replay"));
             for(Source site:sources)if(site.url.equals(row.optString("site"))){open(new Film(site,row));break;}
@@ -77,7 +79,7 @@ public final class VodActivity extends Activity {
     private final List<Film> alternatives=new ArrayList<>();
     private int selectedLine;
     private List<Line> routes=Collections.emptyList();
-    private boolean lowMemory(){return ((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).isLowRamDevice();}
+    private boolean lowMemory(){return getSharedPreferences("kickoff",MODE_PRIVATE).getBoolean("lite",false)||((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).isLowRamDevice();}
     private int px(int n) { return dp(this,n); }
 
     private LinearLayout box(boolean vertical) {
@@ -366,7 +368,25 @@ public final class VodActivity extends Activity {
         new YingqiDialog.Builder(this).setTitle(f.title+(detailScore.isEmpty()?"":"   ★ "+detailScore)).setView(content).setPositiveButton("关闭",null).show();
     }
 
+    private boolean pageLight;
+    private final Runnable checkTheme=new Runnable(){
+        public void run(){
+            main.removeCallbacks(this);
+            if(isDestroyed()||isFinishing())return;
+            if(hasWindowFocus()&&player==null&&detailPage==null&&pageLight!=TvDesign.day()
+                    &&getSharedPreferences("kickoff",MODE_PRIVATE).getInt("theme",DEFAULT_THEME)==5){
+                int position=grid.getSelectedItemPosition();
+                boolean inGrid=grid.hasFocus();
+                TvDesign.apply(5);
+                buildHome();
+                if(inGrid){grid.requestFocus();grid.setSelection(Math.max(0,position));}
+            }
+            main.postDelayed(this,60020-System.currentTimeMillis()%60000);
+        }
+    };
     private void buildHome() {
+        boolean rebuilding=page!=null;
+        pageLight=TvDesign.light;
         saved=new VodShelf(prefs.getString("saved","[]"));
         history=new VodShelf(prefs.getString("history","[]"));
         if (history.entries.isEmpty()) for (Source s:sources) {
@@ -398,7 +418,7 @@ public final class VodActivity extends Activity {
 
         filters=box(false);
         for (String name:new String[]{"全部","电影","剧集","综艺","动漫","短剧","纪录"}) {
-            chip(filters,name,()->{browseAll=false;category=name; filter=new VodLibrary(); localMovies=false; if (chart()) loadChart(name,false); render(true);});
+            chip(filters,name,()->{browseAll=false;expandedChart="";category=name; filter=new VodLibrary(); localMovies=false; if (chart()) loadChart(name,false); render(true);});
         }
         gap(filters);
         filterButton=chip(filters,"筛选",this::filterDialog);
@@ -506,7 +526,7 @@ public final class VodActivity extends Activity {
         page.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(page);
         TvDesign.enter(page);
-        search("");
+        if(rebuilding){railKey="";highlight=null;render(true);}else search("");
         if (!getResources().getBoolean(R.bool.mobile_app)) tabs.getChildAt(0).requestFocus();
     }
 
@@ -769,6 +789,7 @@ public final class VodActivity extends Activity {
     private TextView heroName,heroCaption,heroStory;
     private View returnPoster;
     private boolean browseAll;
+    private String expandedChart="";
     private String railKey="",railHeading="";
     private boolean discovering(){
         return mode==0&&keyword.isEmpty()&&category.equals("全部")&&!filter.active()&&!browseAll;
@@ -832,6 +853,7 @@ public final class VodActivity extends Activity {
         int h=Math.max(148,Math.min(256,available-2));
         Map<String,List<Film>> rows=new LinkedHashMap<>();
         rows.put("近期热门",new ArrayList<>());
+        DiscoveryRows.add(rows,visible);
         for(Film film:visible){
             if(rows.get("近期热门").size()<14)rows.get("近期热门").add(film);
             String type=category(film.type);
@@ -845,7 +867,7 @@ public final class VodActivity extends Activity {
         rails.removeAllViews();
         int number=0;
         for(Map.Entry<String,List<Film>> section:rows.entrySet()){
-            if(number>=(lowMemory()?2:4)||number>0&&section.getValue().size()<2)continue;
+            if(number>=(lowMemory()?3:6)||number>0&&section.getValue().size()<2)continue;
             if(number++>0)rails.addView(label(section.getKey(),16,TEXT,true),-1,px(30));
             LinearLayout track=box(false);
             track.setClipChildren(false);
@@ -867,7 +889,8 @@ public final class VodActivity extends Activity {
             }
             chip(track,"浏览全部",()->{
                 String kind=section.getKey();
-                if(kind.equals("近期热门")||kind.equals("其他"))browseAll=true;
+                expandedChart=DiscoveryRows.isChart(kind)?kind:"";
+                if(!expandedChart.isEmpty()||kind.equals("近期热门")||kind.equals("其他"))browseAll=true;
                 else{category=kind;localMovies=false;if(chart())loadChart(kind,false);}
                 render(true);grid.requestFocus();
             });
@@ -1224,7 +1247,7 @@ public final class VodActivity extends Activity {
     }
 
     private void search(String term) {
-        browseAll=false;
+        browseAll=false;expandedChart="";
         mode=0;
         filter=new VodLibrary();
         localMovies=false;
@@ -1357,6 +1380,10 @@ public final class VodActivity extends Activity {
         }
         if (mode==0&&!movieTab&&!category.equals("短剧")) heat.sort(visible);
         filter.apply(visible);
+        if(!expandedChart.isEmpty()){
+            List<Film> rankedFilms=DiscoveryRows.all(expandedChart,visible);
+            visible.clear();visible.addAll(rankedFilms);
+        }
         filterButton.setText(filter.active()?"筛选 ✓":"筛选");
         boolean ranked=mode==0&&!visible.isEmpty()&&heat.rank(visible.get(0))!=Integer.MAX_VALUE;
         for (int i=0;i<tabs.getChildCount();i++) tabs.getChildAt(i).setSelected(i==(mode==0?0:mode+1));
@@ -1376,6 +1403,7 @@ public final class VodActivity extends Activity {
         if (category.equals("短剧") && mode==0 && keyword.isEmpty()) heading="短剧 · 片源更新";
         updateFeature();
         if (filter.active()) heading=(visible.isEmpty()?"暂无匹配影片":chart()?"榜单筛选":mode==0?"片源筛选":"已筛选")+" · "+visible.size()+" 部";
+        if(!expandedChart.isEmpty())heading=expandedChart+(visible.isEmpty()?" · 暂无匹配影片":"");
         status.setText(heading);
         counter.setText(visible.size()+" 部"+(pending>0?"    ·    正在加载 "+pending+" 个片源":"")
                 +(failed>0?"    ·    "+failed+" 个片源未响应":""));
@@ -1401,6 +1429,7 @@ public final class VodActivity extends Activity {
     }
 
     private void library(int which) {
+        expandedChart="";browseAll=false;
         epoch++;
         if (mode!=which) { filter=new VodLibrary(); updatesOnly=false; category="全部"; }
         mode=which;
@@ -1623,6 +1652,16 @@ public final class VodActivity extends Activity {
         } else chip(buttons,"切换片源",this::chooseSource);
         chip(buttons,"演职员与简介",()->heading.performClick());
         chip(buttons,"相关推荐",()->related(f));
+        if(!f.director.isEmpty()||!f.cast.isEmpty())chip(buttons,"同导演 / 演员",()->{
+            Set<String> names=new LinkedHashSet<>();
+            for(String person:(f.director+","+f.cast).split("[,，、/|]")){
+                if(!person.trim().isEmpty()&&!person.trim().equals("未知"))names.add(person.trim());
+            }
+            String[] items=names.toArray(new String[0]);
+            new YingqiDialog.Builder(this).setTitle("搜索其他作品").setSingleChoiceItems(items,-1,(d,i)->{
+                d.dismiss();leaveDetail();search(items[i]);
+            }).show();
+        });
         chip(buttons,"返回",this::leaveDetail);
         pane.addView(strip(buttons),-1,px(48));
         linesBar=box(false);
@@ -1967,9 +2006,13 @@ public final class VodActivity extends Activity {
                                 if (session==null) { openLine=n; showDetail(film); return; }
                                 int at=VodShelf.match(route.labels,line.labels.get(session.getCurrentMediaItemIndex()));
                                 if (at<0) { UiFeedback.show(this,"未匹配当前集，已保留原线路",2600); return; }
+                                if(incompatible.contains(route.urls.get(at))){
+                                    UiFeedback.show(this,"该线路时长不符，请选择其他线路",2600);return;
+                                }
                                 long position=session.getCurrentPosition();
                                 boolean resume=session.getPlayWhenReady()||session.getPlayerError()!=null;
                                 checkpoint();
+                                rememberRoute();
                                 stopWaiting();
                                 attempted.clear();
                                 openLine=n;
@@ -2039,6 +2082,7 @@ public final class VodActivity extends Activity {
         choosing=false;
         detailCover=null;
         detailPage=null;
+        main.post(checkTheme);
         setContentView(page);
         readRecent();
         int position=grid.getSelectedItemPosition();
@@ -2096,10 +2140,51 @@ public final class VodActivity extends Activity {
         if (player!=null && player.getPlaybackState()==Player.STATE_BUFFERING && player.getPlayWhenReady())
             retryPlayback();
     };
+    private final FrameWatch watch=new FrameWatch();
+    private boolean resumeFilm;
+    private long expectedDuration;
+    private final Set<String> incompatible=new HashSet<>();
+    private final class PreviousRoute {
+        final Film film=current;
+        final Line route=line;
+        final int episode=player.getCurrentMediaItemIndex(),number=openLine;
+        final long position=player.getCurrentPosition();
+        final boolean resume=player.getPlayWhenReady(),changed=changedSource;
+    }
+    private PreviousRoute previousRoute;
+    private void rememberRoute(){
+        if(previousRoute!=null||player.getDuration()<=0)return;
+        previousRoute=new PreviousRoute();
+        expectedDuration=player.getDuration();
+    }
+    private void clearGuard(){
+        previousRoute=null;
+        expectedDuration=0;
+    }
+    private void rejectRoute(ExoPlayer session){
+        PreviousRoute old=previousRoute;
+        incompatible.add(line.urls.get(session.getCurrentMediaItemIndex()));
+        session.pause();
+        clearGuard();
+        stopWaiting();
+        attempted.clear();
+        current=old.film;line=old.route;openLine=old.number;changedSource=old.changed;
+        session.setMediaItems(playlist(current,line),old.episode,old.position);
+        session.prepare();
+        session.setPlayWhenReady(old.resume);
+        nowPlaying();
+        UiFeedback.show(this,"片源时长不符，已恢复原线路和播放进度",3400);
+    }
+    private void failure(){
+        if(player==null)return;
+        stopWaiting();
+        if(player.getPlayerError()==null)player.stop();
+        controls.error();
+    }
     private final Runnable giveUp=()->{
         if (waiting && player!=null) {
             waiting=false;
-            if (player.getPlayerError()!=null) controls.error();
+            failure();
         }
     };
 
@@ -2115,12 +2200,14 @@ public final class VodActivity extends Activity {
         if (index<0||index>=line.labels.size()) return;
         String label=line.labels.get(index);
         attempted.add(line.urls.get(index));
-        VodChoice next=VodChoice.best(options,current,label,attempted);
+        Set<String> excluded=new HashSet<>(attempted);
+        excluded.addAll(incompatible);
+        VodChoice next=VodChoice.best(options,current,label,excluded);
         if (next==null || attempted.size()>=5) {
             if (remaining>0 && !waiting && attempted.size()<5) {
                 waiting=true;
                 main.postDelayed(giveUp,6000);
-            } else if (!waiting && player.getPlayerError()!=null) controls.error();
+            } else if(!waiting)failure();
             return;
         }
         stopWaiting();
@@ -2128,6 +2215,7 @@ public final class VodActivity extends Activity {
         long position=player.getCurrentPosition();
         boolean resume=player.getPlayWhenReady();
         checkpoint();
+        rememberRoute();
         current=next.film;
         line=next.route();
         openLine=next.index;
@@ -2228,6 +2316,8 @@ public final class VodActivity extends Activity {
         screen.setOnClickListener(v->overlay.show(false));
         setContentView(stage);
         screen.requestFocus();
+        clearGuard();incompatible.clear();
+        watch.start(session,this::retryPlayback);
         session.setMediaItems(playlist(f,l),pos,ms);
         nowPlaying();
         player.addListener(new Player.Listener(){
@@ -2242,7 +2332,14 @@ public final class VodActivity extends Activity {
                 if (player!=session) return;
                 main.removeCallbacks(stalled);
                 if (state==Player.STATE_BUFFERING) main.postDelayed(stalled,12000);
-                if (state==Player.STATE_READY) stopWaiting();
+                if(state==Player.STATE_READY){
+                    stopWaiting();
+                    if(previousRoute!=null&&DiscoveryRows.mismatch(expectedDuration,session.getDuration())){
+                        rejectRoute(session);
+                        return;
+                    }
+                    clearGuard();
+                }
                 loading.setLoading(state==Player.STATE_BUFFERING);
                 if (state==Player.STATE_READY) overlay.ready();
                 if (state==Player.STATE_ENDED) overlay.show(false);
@@ -2255,7 +2352,7 @@ public final class VodActivity extends Activity {
                 if(player==session){introChecked=false;media.approachingNext=false;}
                 if (player==session && reason!=Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     stopWaiting();
-                    attempted.clear();
+                    attempted.clear();clearGuard();incompatible.clear();
                 }
                 if (player==session) { manifestGeneration++; breaks=Collections.emptyList(); actual=""; nowPlaying(); }
             }
@@ -2282,7 +2379,7 @@ public final class VodActivity extends Activity {
     }
 
     private void checkpoint() {
-        if (player==null||player.getDuration()<=0) return;
+        if (player==null||player.getDuration()<=0||expectedDuration>0) return;
         try {
             history.checkpoint(current,line.labels.get(player.getCurrentMediaItemIndex()),player.getCurrentPosition(),
                     player.getDuration(),player.getPlaybackState()==Player.STATE_ENDED);
@@ -2301,6 +2398,7 @@ public final class VodActivity extends Activity {
         manifestGeneration++;
         screen.removeCallbacks(skipBreak);
         screen.setPlayer(null);
+        watch.stop();resumeFilm=false;clearGuard();incompatible.clear();
         player.release();
         player=null;
         screen=null;
@@ -2323,11 +2421,20 @@ public final class VodActivity extends Activity {
     @Override public void onBackPressed() {
         if (player!=null) closeVideo();
         else if (detailPage!=null) leaveDetail();
+        else if(browseAll){
+            browseAll=false;expandedChart="";render(true);
+            if(discovery.isShown())discovery.requestFocus();else tabs.getChildAt(0).requestFocus();
+        }
         else if (mode!=0||!keyword.isEmpty()) search("");
         else super.onBackPressed();
     }
     @Override protected void onStart(){
         super.onStart();
+        main.post(checkTheme);
+        if(resumeFilm&&player!=null){
+            resumeFilm=false;player.play();
+            if(player.getPlaybackState()==Player.STATE_BUFFERING){main.removeCallbacks(stalled);main.postDelayed(stalled,12000);}
+        }
         main.postDelayed(retrySites,60000);
         main.removeCallbacks(rotate);
         main.postDelayed(rotate,8000);
@@ -2337,11 +2444,13 @@ public final class VodActivity extends Activity {
         playOnMatch=false;
         main.removeCallbacks(rotate);
         main.removeCallbacks(retrySites);
+        main.removeCallbacks(checkTheme);
         super.onStop();
-        if (player!=null) { controls.releaseBoost(); stopWaiting(); checkpoint(); player.pause(); }
+        if (player!=null) { controls.releaseBoost();resumeFilm=player.getPlayWhenReady()&&player.getPlaybackState()!=Player.STATE_IDLE;stopWaiting();checkpoint();player.pause(); }
     }
 
     @Override protected void onDestroy() {
+        watch.stop();
         epoch++;
         detailToken++;
         lookupId++;

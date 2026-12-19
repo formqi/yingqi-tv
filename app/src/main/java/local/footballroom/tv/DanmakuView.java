@@ -36,6 +36,18 @@ final class DanmakuView extends View {
         invalidate();
     }
 
+    void configure(android.content.SharedPreferences prefs){
+        int size=16+3*prefs.getInt("chatSize",1);
+        long duration=9000-2000*prefs.getInt("chatSpeed",1);
+        float pixels=size*getResources().getDisplayMetrics().scaledDensity;
+        if(pixels!=paint.getTextSize()||duration!=lanes.crossing)lanes.resetMotion();
+        lanes.crossing=duration;
+        lanes.filter=prefs.getInt("chatFilter",1)==1;
+        paint.setTextSize(pixels);
+        paint.setAlpha(135+60*prefs.getInt("chatAlpha",2));
+        invalidate();
+    }
+
     void submit(List<KqtDanmaku.Message> batch, long now) {
         lanes.submit(batch, now);
         if (running) postInvalidateOnAnimation();
@@ -74,7 +86,7 @@ final class DanmakuView extends View {
         float spacing = paint.getTextSize() * 1.45f;
         int areaHeight = Math.round(getHeight() * displayFraction);
         int maxLanes = Math.max(0, (int) ((areaHeight - paint.descent()) / spacing));
-        float speed = (float) getWidth() / DanmakuLanes.CROSS_SCREEN_MS;
+        float speed = (float) getWidth() / lanes.crossing;
         if (running) {
             lanes.advance(videoTime + now - videoSampleAt, motionTime, speed, maxLanes, spacing, measure);
         }
