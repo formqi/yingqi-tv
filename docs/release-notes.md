@@ -1,18 +1,13 @@
-## 映栖台 1.4
+## 映栖台 1.5
 
-电视和盒子下载 **tv**，安卓手机下载 **mobile**。支持 Android 5.0 及以上，同一设备版本可从 1.3 覆盖升级。
+电视和盒子下载 **tv**，安卓手机下载 **mobile**。支持 Android 5.0 及以上，安装同一设备版本即可从 1.4 覆盖升级。
 
-- 体育首页把队徽、开赛时间和比分放在同一张卡片上。电视端停留在比赛上可以静音预览，在「设置」里可以关闭。
-- 右上角的「信号源」集中显示各来源的赛事条数和加载耗时。进入直播后，按 ↓ 打开底栏，选双箭头切换线路。
-- 影视发现页可以横向浏览片单。「继续观看」显示上次的进度，播放时能在侧栏选集。
-- 默认主题改为石墨蓝，保留暮紫、深海和纯黑。弹窗、遥控焦点和播放器按钮也换了新样式。
+- 电视端静音预览可选 6、12 或 30 秒，从画面出现时开始计时。低性能模式会关闭预览和部分动画。
+- 直播底栏新增「回到直播」和最近观看的房间。弹幕可调字号、速度和透明度，也能过滤重复内容。
+- 影视首页新增今日热门、近期高分和新上线。切换片源时会核对集数，检测到时长明显不符时回到原线路。
+- 看电视时，按 ↓ 打开底栏，选「节目单」查看当前和下一档节目。设置里可开启常看频道优先和启动时播放上次频道。
+- 新增云白和自动主题。备份可保留预览时长和弹幕偏好。
 
-![电视版体育首页](https://raw.githubusercontent.com/formqi/yingqi-tv/release-1.4/docs/images/home-14.jpg)
+[操作演示](https://formqi.github.io/yingqi-tv/demo.html) · [历史版本](https://github.com/formqi/yingqi-tv/releases)
 
-![直播操作栏](https://raw.githubusercontent.com/formqi/yingqi-tv/release-1.4/docs/images/player-14.jpg)
-
-![影视推荐](https://raw.githubusercontent.com/formqi/yingqi-tv/release-1.4/docs/images/cinema-14.jpg)
-
-[遥控器操作演示](https://formqi.github.io/yingqi-tv/demo.html) · [历史版本](https://github.com/formqi/yingqi-tv/releases)
-
-节目、比分和预览取决于来源。映栖台不托管节目，请只播放有权观看的内容。
+比分、预览和节目单取决于来源。映栖台不托管节目，请只播放有权观看的内容。
