@@ -31,6 +31,7 @@ public final class VodActivity extends Activity {
     private Film current;
     private Line line;
     private VodInput inputServer;
+    private YingqiDialog inputCode;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -1161,20 +1162,27 @@ public final class VodActivity extends Activity {
     }
 
     private void pair(EditText field,String title) {
+        stopInput();
         try {
             String ip=MainActivity.localIp();
-            ImageView code=new ImageView(this);
-            code.setAdjustViewBounds(true);
+            PairingCode code=new PairingCode(this,264);
             YingqiDialog box=new YingqiDialog.Builder(this).setTitle("同一网络扫码输入 · 5 分钟有效")
                     .setView(code).setNegativeButton("关闭",null).create();
-            inputServer=new VodInput(ip,title,value->runOnUiThread(()->{
-                if (box.isShowing()) { field.setText(value); box.dismiss(); }
-            }));
+            inputCode=box;
+            inputServer=new VodInput(ip,title,value->main.postDelayed(()->{
+                if(inputCode==box && box.isShowing() && !isDestroyed()){
+                    field.setText(value);
+                    field.setSelection(field.length());
+                    box.dismiss();
+                    field.requestFocus();
+                }
+            },250));
             inputServer.start(5000,true);
-            code.setImageBitmap(MainActivity.qr(inputServer.address(ip)));
-            box.setOnDismissListener(d->stopInput());
+            code.setCode(inputServer.address(ip));
+            Runnable expire=box::dismiss;
+            box.setOnDismissListener(d->{main.removeCallbacks(expire);if(inputCode==box)stopInput();});
             box.show();
-            code.postDelayed(box::dismiss,300000);
+            main.postDelayed(expire,300000);
         } catch (Exception ex) {
             stopInput();
             UiFeedback.show(this,"请检查局域网连接",2600);
@@ -1182,6 +1190,9 @@ public final class VodActivity extends Activity {
     }
 
     private void stopInput() {
+        YingqiDialog code=inputCode;
+        inputCode=null;
+        if(code!=null && code.isShowing())code.dismiss();
         if (inputServer!=null) inputServer.stop();
         inputServer=null;
     }
@@ -1311,7 +1322,7 @@ public final class VodActivity extends Activity {
                     return;
                 }
                 try{
-                    List<Film> items=films(s,fetch(url));
+                    List<Film> items=searchResults(films(s,fetch(url)),term);
                     prefs.edit().remove(id).remove(id+"until").apply();
                     runOnUiThread(()->received(token,items));
                 }catch(Exception e){
@@ -1398,6 +1409,8 @@ public final class VodActivity extends Activity {
         String heading=mode==1?"我的收藏":mode==2?"观看历史":keyword.isEmpty()?(ranked?"豆瓣近期热门优先":"最近更新"):"搜索  ·  "+keyword;
         if (visible.isEmpty()&&pending==0)
             heading=sources.isEmpty()?"请在片源管理中启用片源":mode==0?"暂无结果，试试其他分类或加载更多":"当前分类还没有记录";
+        if(mode==0&&!keyword.isEmpty()&&visible.isEmpty()&&pending==0&&!sources.isEmpty())
+            heading=failed==sources.size()?"片源暂时无法连接，请稍后重试":"没有匹配的影片，试试更短的片名";
         if (mode==1&&saved.entries.isEmpty()) heading="在影片详情中选择「＋ 收藏」，即可在这里追剧";
         if (mode==2&&history.entries.isEmpty()) heading="看过的影片会保存在这里";
         if (mode==1 && updatesOnly) heading=visible.isEmpty()?"当前分类暂无更新":"最近有更新";
@@ -2479,6 +2492,7 @@ public final class VodActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        stopInput();
         playOnMatch=false;
         main.removeCallbacks(rotate);
         main.removeCallbacks(retrySites);

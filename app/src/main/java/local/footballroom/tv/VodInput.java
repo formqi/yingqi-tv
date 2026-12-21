@@ -31,7 +31,7 @@ final class VodInput extends NanoHTTPD {
             if (session.getMethod()==Method.POST && size>0 && size<=20000) {
                 session.parseBody(new HashMap<>());
                 String value=session.getParms().get("value");
-                if (value!=null && value.length()<=2048) {
+                if (value!=null && !value.trim().isEmpty() && value.length()<=2048) {
                     receiver.accept(value.trim());
                     return page(Response.Status.OK,"已发送","请在电视上确认。");
                 }

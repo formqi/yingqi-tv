@@ -132,7 +132,11 @@ final class YingqiDialog extends Dialog {
                 content.addView(b.view,-1,-2);
             }
             View body;
-            if (b.view instanceof ScrollView && b.message==null) {
+            if (b.view instanceof PairingCode) {
+                // Let the dialog reserve space for its header and actions before sizing the code.
+                ((LinearLayout.LayoutParams)b.view.getLayoutParams()).weight=1;
+                body=content;
+            } else if (b.view instanceof ScrollView && b.message==null) {
                 content.removeView(b.view);
                 body=b.view;
             } else {

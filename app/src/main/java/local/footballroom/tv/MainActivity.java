@@ -3155,10 +3155,8 @@ public final class MainActivity extends Activity {
             companion=session;
             if(!backup)publishGames();
             session.start(5000,true);
-            ImageView code=new ImageView(this);
-            code.setImageBitmap(qr(session.address(ip)));
-            code.setAdjustViewBounds(true);
-            code.setMaxHeight(dp(220));
+            PairingCode code=new PairingCode(this,220);
+            code.setCode(session.address(ip));
             pairingPrompt=new YingqiDialog.Builder(this).setTitle(backup?"扫码备份与恢复":"手机遥控")
                     .setMessage(backup?"仅在可信网络扫码。备份含收藏链接、直播历史和偏好，5 分钟内有效。":"同一局域网扫码，按手机上的按钮后自动关闭此窗口。30 分钟后断开。")
                     .setView(code).setNegativeButton("关闭",null).create();
@@ -3305,16 +3303,14 @@ public final class MainActivity extends Activity {
             phone.start(5000, true);
             String address = phone.address(ip);
             android.util.Log.i("YingqiTV", "Pairing started at " + ip + ":" + phone.getListeningPort());
-            Bitmap qr = qr(address);
             LinearLayout contents = column();
             contents.setGravity(Gravity.CENTER_HORIZONTAL);
             contents.setPadding(dp(18), dp(8), dp(18), dp(8));
-            ImageView image = new ImageView(this);
+            PairingCode image = new PairingCode(this,165);
             image.setContentDescription("用手机扫码打开链接填写页");
-            image.setImageBitmap(qr);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setCode(address);
             contents.addView(image, new LinearLayout.LayoutParams(dp(165), dp(165)));
-            TextView description = text("手机和电视连同一个 Wi‑Fi，用相机扫码。\n有效期 5 分钟。", 15, Color.WHITE);
+            TextView description = text("手机和电视连同一个 Wi‑Fi，用相机扫码。\n有效期 5 分钟。", 15, TEXT);
             description.setGravity(Gravity.CENTER);
             contents.addView(description);
             TextView manual = text(address, 11, MUTED);
@@ -3322,11 +3318,14 @@ public final class MainActivity extends Activity {
             contents.addView(manual);
             YingqiDialog dialog = new YingqiDialog.Builder(this).setTitle("用手机添加直播链接")
                     .setView(contents).setPositiveButton("关闭", null).create();
-            dialog.setOnDismissListener(ignored -> stopPairing());
+            addCode=dialog;
+            Runnable expire=dialog::dismiss;
+            dialog.setOnDismissListener(ignored -> {
+                handler.removeCallbacks(expire);
+                if(addCode==dialog)stopPairing();
+            });
             dialog.show();
-            handler.postDelayed(() -> {
-                if (dialog.isShowing()) dialog.dismiss();
-            }, 300_000);
+            handler.postDelayed(expire,300_000);
         } catch (Exception ex) {
             stopPairing();
             notice.setText("没找到电视的局域网地址。请连接 Wi‑Fi 或网线后重试。");
@@ -3366,8 +3365,8 @@ public final class MainActivity extends Activity {
     }
 
     static Bitmap qr(String value) throws Exception {
-        int size = 312;
-        com.google.zxing.common.BitMatrix matrix = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size);
+        com.google.zxing.common.BitMatrix matrix = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 0, 0);
+        int size=matrix.getWidth();
         int[] pixels = new int[size * size];
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) pixels[y * size + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
@@ -3440,7 +3439,11 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private YingqiDialog addCode;
     private void stopPairing() {
+        YingqiDialog old=addCode;
+        addCode=null;
+        if(old!=null && old.isShowing())old.dismiss();
         if (phone != null) {
             phone.stop();
             phone = null;

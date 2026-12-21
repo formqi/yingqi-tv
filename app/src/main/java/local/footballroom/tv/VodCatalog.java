@@ -129,6 +129,23 @@ final class VodCatalog {
         return s.url+(s.url.contains("?")?"&":"?")+"ac=detail&"+key+"="+URLEncoder.encode(value,"UTF-8");
     }
 
+    private static String searchKey(String text) {
+        return java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC)
+                .toLowerCase(Locale.ROOT).replaceAll("[\\p{Z}\\p{P}\\s]+","");
+    }
+
+    // Some providers ignore wd and return their latest uploads, even on later pages.
+    static List<Film> searchResults(List<Film> items,String term) {
+        if(term.isEmpty())return items;
+        String key=searchKey(term);
+        List<Film> matches=new ArrayList<>();
+        for(Film item:items){
+            if(key.isEmpty()?item.title.contains(term):searchKey(item.title).contains(key))
+                matches.add(item);
+        }
+        return matches;
+    }
+
     static boolean restricted(String type) {
         return type.contains("伦理")||type.contains("成人")||type.contains("情色")||type.contains("三级");
     }

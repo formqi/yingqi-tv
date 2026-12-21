@@ -41,6 +41,17 @@ final class AppUpdates {
         return false;
     }
 
+    static boolean updateAvailable(String remote,String local,String notes,int build){
+        if(!remote.equals(local))return newer(remote,local);
+        java.util.regex.Matcher marker=java.util.regex.Pattern.compile("(?m)^构建号 +([1-9][0-9]{0,8}) *\\r?$").matcher(notes);
+        return build>0 && marker.find() && Integer.parseInt(marker.group(1))>build;
+    }
+
+    private int buildNumber(){
+        try {return host.getPackageManager().getPackageInfo(host.getPackageName(),0).versionCode;}
+        catch(PackageManager.NameNotFoundException e){return 0;}
+    }
+
     String version() {
         try { return host.getPackageManager().getPackageInfo(host.getPackageName(),0).versionName; }
         catch (PackageManager.NameNotFoundException e) { return ""; }
@@ -94,7 +105,7 @@ final class AppUpdates {
                     busy=false;
                     if(!active()) return;
                     prefs.edit().putLong("lastCheck",System.currentTimeMillis()).apply();
-                    if(!newer(v,version())) { if(manual) message("当前版本 "+version()+"，暂无更新"); return; }
+                    if(!updateAvailable(v,version(),notes,buildNumber())) { if(manual) message("当前版本 "+version()+"，暂无更新"); return; }
                     if(!hash.matches("sha256:[a-f0-9]{64}")) { if(manual)message("缺少对应安装包或校验值"); return; }
                     new YingqiDialog.Builder(host).setTitle("映栖台 "+v+" 可更新")
                             .setMessage((summary.isEmpty()?"":summary+"\n\n")+"从 GitHub 下载"+(mobile?"手机":"电视")+"版，校验成功后由系统确认安装。")
