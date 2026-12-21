@@ -10,13 +10,15 @@ import java.util.Locale;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class PlaybackInfo implements Runnable {
     private final TextView view;
+    private final LiveMonitor monitor;
     private final ExoPlayer player;
     private final RoomLoadingView.LineTransfer transfer;
     private long last, bytes;
     private int frames;
     private YingqiDialog dialog;
 
-    PlaybackInfo(Activity host,ExoPlayer player,RoomLoadingView.LineTransfer transfer) {
+    PlaybackInfo(Activity host,ExoPlayer player,RoomLoadingView.LineTransfer transfer,LiveMonitor monitor) {
+        this.monitor=monitor;
         this.player=player;
         this.transfer=transfer;
         view=TvDesign.text(host,"",17,TvDesign.TEXT);
@@ -44,9 +46,11 @@ final class PlaybackInfo implements Runnable {
         String bitrate=format!=null && format.bitrate>0?String.format(Locale.ROOT,"%.2f Mbps",format.bitrate/1e6):"来源未提供";
         String codec=format==null?"—":format.codecs!=null?format.codecs:String.valueOf(format.sampleMimeType);
         long delay=player.getCurrentLiveOffset();
-        String latency=delay<0?"未知":String.format(Locale.ROOT,"%.1f 秒",delay/1000.0);
-        view.setText("视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
-                "\n接收速度    "+speed+"\n已缓冲    "+player.getTotalBufferedDuration()/1000.0+" 秒\n直播延迟    "+latency+
+        boolean estimate=delay<0;
+        if(estimate)delay=monitor.estimateDelay();
+        String latency=delay<0?"未知":String.format(Locale.ROOT,estimate?"约 %.1f 秒（分片估算）":"%.1f 秒",delay/1000.0);
+        view.setText("解码器    "+monitor.decoder+"\n首帧    "+(monitor.firstMs==0?"等待中":monitor.firstMs+" ms")+"    ·    缓冲 "+monitor.stalls+" 次\n视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
+                "\n接收速度    "+speed+"\n已缓冲    "+String.format(Locale.ROOT,"%.1f 秒",player.getTotalBufferedDuration()/1000.0)+(player.isCurrentMediaItemLive()?"\n直播延迟    "+latency:"")+
                 "\n累计丢帧    "+(counters==null?"—":counters.droppedBufferCount));
         last=now; bytes=total; frames=rendered;
         view.postDelayed(this,1000);

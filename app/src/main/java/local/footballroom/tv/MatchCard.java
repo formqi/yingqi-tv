@@ -91,7 +91,7 @@ final class MatchCard extends FrameLayout {
             if(score.homeScore.isEmpty()&&!event.homeScore.isEmpty())score=event;
         }
         String sources=TextUtils.join(" · ",providers);
-        setTag(first.group.isEmpty()?first.source+"/"+first.id:first.group);
+        setTag(first.source+"/"+(first.group.isEmpty()?first.id:first.group));
         setContentDescription(first.title+" "+score.homeScore+" "+score.awayScore+" "+sources+" "+first.detail);
         setFocusable(true);
         setClickable(true);
@@ -112,7 +112,8 @@ final class MatchCard extends FrameLayout {
         LinearLayout top=new LinearLayout(c);
         top.setGravity(Gravity.CENTER_VERTICAL);
         String league=first.detail.isEmpty()?first.sport:first.detail;
-        String clock=!score.phase.isEmpty()?score.phase:score.kickoff>0?
+        String clockText=StreamHealth.time(score.kickoff,System.currentTimeMillis(),score.phase);
+        String clock=!clockText.isEmpty()?clockText:score.kickoff>0?
                 android.text.format.DateFormat.format("HH:mm",score.kickoff).toString():"";
         String matchTitle=first.title;
         java.util.regex.Matcher start=START.matcher(matchTitle);
@@ -129,7 +130,16 @@ final class MatchCard extends FrameLayout {
         top.addView(compactLabel(c,(followed?"★  ":"")+league,12,0xffced1db,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!clock.isEmpty()){
             TextView time=compactLabel(c,clock,12,WHITE,true);
-            time.setMaxWidth(d(75));
+            time.setMaxWidth(d(106));
+            final SportsCatalog.Event timed=score;
+            if(timed.kickoff>0)clockUpdate=new Runnable(){
+                public void run(){
+                    String label=StreamHealth.time(timed.kickoff,System.currentTimeMillis(),timed.phase);
+                    if(!label.isEmpty())time.setText(label);
+                    if(preview==null)live.setText(timed.kickoff>System.currentTimeMillis()?"待开赛":"直播");
+                    postDelayed(this,30000);
+                }
+            };
             time.setPadding(0,0,d(10),0);
             top.addView(time);
         }
@@ -222,7 +232,13 @@ final class MatchCard extends FrameLayout {
         if(!hasFocus()||!isAttachedToWindow())return;
         dot.animate().alpha(dot.getAlpha()>.7f?.38f:1f).setDuration(850).withEndAction(this::pulseDot).start();
     }
+    private Runnable clockUpdate;
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();
+        if(clockUpdate!=null)post(clockUpdate);
+    }
     @Override protected void onDetachedFromWindow(){
+        if(clockUpdate!=null)removeCallbacks(clockUpdate);
         dot.animate().cancel();
         super.onDetachedFromWindow();
     }

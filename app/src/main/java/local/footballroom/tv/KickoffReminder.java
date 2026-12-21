@@ -15,7 +15,7 @@ public final class KickoffReminder extends BroadcastReceiver {
 
     static List<MatchGuide.Fixture> all(Context c) {
         Map<String,MatchGuide.Fixture> byTime = new LinkedHashMap<>();
-        for (String source : new String[]{SportsCatalog.DAMI,SportsCatalog.LIVE178}) {
+        for (String source : new String[]{SportsCatalog.DAMI,SportsCatalog.LIVE178,SportsCatalog.COFFEE}) {
             try {
                 JSONArray rows = new JSONArray(prefs(c).getString(source,"[]"));
                 for (int i=0;i<rows.length();i++) {
@@ -77,8 +77,9 @@ public final class KickoffReminder extends BroadcastReceiver {
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,"开赛提醒",NotificationManager.IMPORTANCE_HIGH));
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ?
                 new Notification.Builder(c,CHANNEL) : new Notification.Builder(c);
-        PendingIntent open = PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(c,f.key.hashCode(),new Intent(c,MainActivity.class)
+                .setAction("local.footballroom.OPEN_MATCH").putExtra("home",f.home).putExtra("away",f.away).putExtra("sport",f.sport)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(Math.max(1,f.start-System.currentTimeMillis()));
         try {
             nm.notify(f.key,1,builder.setSmallIcon(R.drawable.yingqi_mark).setContentTitle("即将开赛 · " + f.title)

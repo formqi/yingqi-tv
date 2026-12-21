@@ -22,6 +22,7 @@ final class CinemaControls extends FrameLayout {
     private final LinearLayout actions;
     private final View episodes;
     private View lastAction;
+    private final LiveMonitor telemetry;
     private String film="",episode="",source="",quality="";
     private long sampled,bytes;
     private boolean scrubbing,remaining,failed;
@@ -247,6 +248,7 @@ final class CinemaControls extends FrameLayout {
                     String key,Runnable chooseEpisode,Runnable chooseSource,Runnable close,Runnable subtitleFile){
         super(c);
         session=player;
+        telemetry=new LiveMonitor(player,false);
         video=screen;
         transfer=traffic;
         identity=key;
@@ -407,7 +409,7 @@ final class CinemaControls extends FrameLayout {
                     break;
                 case 5:adjust(true);break;
                 case 6:timer();break;
-                case 7:new PlaybackInfo((android.app.Activity)getContext(),session,transfer);break;
+                case 7:new PlaybackInfo((android.app.Activity)getContext(),session,transfer,telemetry);break;
             }
         });
     }
@@ -547,6 +549,7 @@ final class CinemaControls extends FrameLayout {
     }
     @Override protected void onDetachedFromWindow(){
         removeCallbacks(boost); removeCallbacks(clearPreview); frameId++; frames.shutdownNow();
+        telemetry.close();
         removeCallbacks(sleepNow); removeCallbacks(timeout); removeCallbacks(ticker);super.onDetachedFromWindow();
     }
 }

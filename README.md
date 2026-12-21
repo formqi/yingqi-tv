@@ -14,26 +14,25 @@
 
 ![映栖台 1.4 安卓电视首页](docs/images/home-14.jpg)
 
-## 下载 1.5
+## 下载 1.6
 
 安装文件也可以从 [GitHub Releases](https://github.com/formqi/yingqi-tv/releases/latest) 下载。
 
 | 设备 | 文件 | 怎么用 |
 | --- | --- | --- |
-| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.5/yingqi-android-tv-1.5.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
-| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.5/yingqi-android-mobile-1.5.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
+| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.6/yingqi-android-tv-1.6.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
+| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.6/yingqi-android-mobile-1.6.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.5/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.6/SHA256SUMS)
 
 下载徽章统计所有 Release 附件，包括校验文件和重复下载。旧版本可在 Releases 中找到。
 
-## 1.5 新功能
+## 1.6 新功能
 
-- 电视端静音预览可选 6、12 或 30 秒，从画面出现时开始计时。低性能模式会关闭预览和部分动画。
-- 直播底栏新增「回到直播」和最近观看的房间。弹幕可调字号、速度和透明度，也能过滤重复内容。
-- 影视首页新增今日热门、近期高分和新上线。切换片源时会核对集数，检测到时长明显不符时回到原线路。
-- 看电视时，按 ↓ 打开底栏，选「节目单」查看当前和下一档节目。设置里可开启常看频道优先和启动时播放上次频道。
-- 新增云白和自动主题。备份可保留预览时长和弹幕偏好。
+- 长按赛事卡片查看比分和近期赛程。「我的主队」汇总关注球队的直播，点开赛提醒可直接查找对阵。
+- 直播中长按确认键调整画面比例，按 ↓ 进入「信息」查看解码器、首帧耗时和丢帧。支持低延迟模式、备用线路预检和多档码率自适应。
+- 弹幕可避开顶部比分区，支持自定义屏蔽词。切到后台时暂停弹幕请求。
+- 手机扫码后可直接选比赛让电视播放。追剧时，按返回键可取消本次自动连播。
 
 [影视操作说明](docs/vod.md) · [本次更新](docs/release-notes.md)
 
@@ -56,7 +55,7 @@
 - 「球队关注」支持从赛程选队或输入名称。提醒默认关闭，打开后会根据已获取的赛程提前 5 分钟提醒。后台通知可能因系统限制延迟。
 - 「最近观看」只记录已播出画面的房间和频道，最多 30 条。
 - 「设置」中可以切换暮紫、深海和纯黑主题。扫码遥控有效期 30 分钟，离开应用后断开。扫码备份链接有效期 5 分钟，恢复前在设备上确认。
-- 仅在可信局域网扫码。备份文件包含收藏链接、球队、主题、弹幕及提醒偏好，不含观看历史。请勿公开文件或二维码。
+- 仅在可信局域网扫码。备份文件包含收藏链接、球队、主题、弹幕及提醒偏好，还包含最近 30 条直播和频道记录及弹幕屏蔽词。请勿公开文件或二维码。
 - 启动时每天最多自动检查一次 GitHub 新版本。确认下载后会校验文件、包名、版本和签名，安装需系统确认。
 
 ## 可以看什么

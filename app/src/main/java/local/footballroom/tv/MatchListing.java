@@ -8,8 +8,9 @@ final class MatchListing {
         for (SportsCatalog.Event event : events) {
             if (!"全部".equals(sport) && !sport.equals(event.sport)) continue;
             if (!Competition.ALL.equals(competition) && !competition.equals(event.competition)) continue;
-            if (!(event.title + " " + event.detail + " " + event.competition + " " + provider).toLowerCase(java.util.Locale.ROOT).contains(search)) continue;
-            String key = event.group.isEmpty() ? event.source + "/" + event.id : event.group;
+            if (!search.isEmpty() && !MatchGuide.normalize(event.title).equals(MatchGuide.normalize(search))
+                    && !(event.title + " " + event.detail + " " + event.competition + " " + provider).toLowerCase(java.util.Locale.ROOT).contains(search)) continue;
+            String key = event.source + "/" + (event.group.isEmpty()?event.id:event.group);
             List<SportsCatalog.Event> group = cards.get(key);
             if (group == null) {
                 group = new ArrayList<>();

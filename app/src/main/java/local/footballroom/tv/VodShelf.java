@@ -84,6 +84,14 @@ final class VodShelf {
         }
     }
 
+    static int remaining(JSONObject row,String remark){
+        int total=count(remark);
+        if(total<=0||total>2000 || row==null)return -1;
+        String last=number(row.optString("label"));
+        if(last.isEmpty()||last.length()>4)return -1;
+        int index=Integer.parseInt(last);
+        return index>total?-1:total-index;
+    }
     private static int count(String text) {
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("([0-9]{1,8})[集期话]").matcher(text);
         return m.find()?Integer.parseInt(m.group(1)):-1;

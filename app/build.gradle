@@ -10,8 +10,8 @@ android {
         applicationId 'local.footballroom.tv'
         minSdk 21
         targetSdk 34
-        versionCode 54
-        versionName '1.5'
+        versionCode 55
+        versionName '1.6'
     }
     flavorDimensions += 'device'
     productFlavors {

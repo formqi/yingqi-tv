@@ -110,7 +110,7 @@ final class SportsCatalog {
                 List<Event> rooms = new ArrayList<>();
                 for (LiveSource.Room room : LiveSource.directory()) rooms.add(Event.room(room));
                 return rooms;
-            case COFFEE: return coffee();
+            case COFFEE: return coffee(schedule);
             case DAMI: return dami(schedule);
             case BALL74: return ball74();
             case BALL88: return ball88();
@@ -126,6 +126,7 @@ final class SportsCatalog {
 
     static String sport(String value, String title) {
         String key = value.toLowerCase(Locale.ROOT).trim();
+        if(key.matches("电竞|esports?") || title.matches("(?i).*(电竞|英雄联盟|无畏契约|DOTA ?2|CS2|王者荣耀).*"))return "电竞";
         if (key.matches("1|soccer|football|足球|zuqiu")) return "足球";
         if (key.matches("2|basketball|篮球|lanqiu|nba")) return "篮球";
         String t = title.toLowerCase(Locale.ROOT);
@@ -275,7 +276,7 @@ final class SportsCatalog {
         output.add(new LiveSource.Stream(name.isEmpty() ? "线路 " + (output.size() + 1) : name, address, type, referer));
     }
 
-    private static List<Event> coffee() throws Exception {
+    private static List<Event> coffee(List<MatchGuide.Fixture> schedule) throws Exception {
         JSONObject feed = get(COFFEE_ORIGIN + "/api/v1/archor?type=all", COFFEE_ORIGIN);
         Map<String,Event> result = new LinkedHashMap<>();
         for (JSONObject row : rows(feed.opt("data"))) {
@@ -287,6 +288,8 @@ final class SportsCatalog {
             if (room.isEmpty()) continue;
             JSONObject match = child(row, "match_info");
             String type = str(row, "type");
+            MatchGuide.collect(schedule,sport(type.isEmpty()?str(match,"type"):type,str(row,"league_name")),
+                    str(row,"league_name"),str(row,"home_team"),str(row,"away_team"),match.optLong("start_time_int")*1000L);
             String roomId = room;
             put(result, event(COFFEE, type.isEmpty() ? str(match, "type") : type, str(row, "title"),
                     str(row,"league_name"), str(row, "home_team"), str(row, "away_team"), room, () -> {

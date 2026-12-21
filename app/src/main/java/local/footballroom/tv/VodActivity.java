@@ -634,7 +634,8 @@ public final class VodActivity extends Activity {
                     versions!=null&&versions.size()>1?versions.size()+" 个片源":f.score.isEmpty()?"":"★ "+f.score;
             JSONObject tracked=saved.entries.get(f.key());
             if (tracked!=null && tracked.optBoolean("updated")) {
-                tag="有更新";
+                int ahead=VodShelf.remaining(seen,tracked.optString("vod_remarks"));
+                tag=ahead>0?"后续 "+ahead+" 集":"有更新";
                 stamp.setText(tracked.optString("vod_remarks"));
             }
             if (f.source==VodHeat.CHART) {
@@ -953,7 +954,10 @@ public final class VodActivity extends Activity {
                         runOnUiThread(()->{
                             if (isDestroyed()||saved.entries.get(item.key())!=row||!sources.contains(film.source)) return;
                             try {
+                                String old=row.optString("vod_remarks");
                                 VodShelf.refresh(row,item,System.currentTimeMillis());
+                                if(hasWindowFocus() && player==null && row.optBoolean("updated") && !old.equals(row.optString("vod_remarks")))
+                                    UiFeedback.show(this,item.title+" · "+item.remark,3500);
                                 prefs.edit().putString("saved",saved.json()).apply();
                                 if (mode==1 && detailPage==null) {
                                     grouped.put(item.key(),new ArrayList<>(Collections.singletonList(new Film(item.source,row))));
@@ -2229,7 +2233,15 @@ public final class VodActivity extends Activity {
     }
 
     private VodMedia media;
-    private boolean introChecked;
+    private boolean introChecked,cancelNext;
+    private Button countdown;
+    private void cancelCountdown(){
+        cancelNext=true;
+        countdown.setVisibility(View.GONE);
+        media.approachingNext=false;
+        player.setPauseAtEndOfMediaItems(true);
+        UiFeedback.show(this,"本集结束后暂停",2100);
+    }
     private final Runnable playbackTick=new Runnable(){
         public void run(){
             ExoPlayer p=player;
@@ -2242,7 +2254,13 @@ public final class VodActivity extends Activity {
                     introChecked=true;
                     if(head>0&&at<1500&&head+tail+5000<duration&&p.isCurrentMediaItemSeekable())p.seekTo(head);
                 }
-                boolean next=p.hasNextMediaItem() && prefs.getBoolean("autoplay",true);
+                boolean next=!cancelNext && p.hasNextMediaItem() && prefs.getBoolean("autoplay",true);
+                long end=duration-(duration>head+tail+5000?tail:0);
+                long left=(long)((end-at)/Math.max(.25f,p.getPlaybackParameters().speed));
+                if(next && left>0 && left<=10000){
+                    countdown.setText("下一集  "+((left+999)/1000)+" 秒    ·    返回取消");
+                    countdown.setVisibility(View.VISIBLE);
+                }else countdown.setVisibility(View.GONE);
                 media.approachingNext=next&&duration-at<=45000;
                 if(tail>0&&duration>head+tail+5000&&at>=duration-tail){
                     if(next)p.seekToNextMediaItem();
@@ -2312,6 +2330,17 @@ public final class VodActivity extends Activity {
         CinemaControls overlay=new CinemaControls(this,session,screen,transfer,f.key(),this::pickEpisode,this::chooseSource,this::closeVideo,this::subtitleFile);
         controls=overlay;
         stage.addView(overlay,-1,-1);
+        cancelNext=false;
+        countdown=new Button(this);
+        countdown.setTextColor(0xffffffff);
+        countdown.setBackground(TvDesign.overlay(this,20));
+        countdown.setTextSize(15);
+        countdown.setPadding(px(18),0,px(18),0);
+        countdown.setVisibility(View.GONE);
+        countdown.setOnClickListener(v->cancelCountdown());
+        FrameLayout.LayoutParams badge=new FrameLayout.LayoutParams(-2,px(44),Gravity.END|Gravity.TOP);
+        badge.setMargins(px(20),px(24),px(26),0);
+        stage.addView(countdown,badge);
         stage.addView(loading,new FrameLayout.LayoutParams(px(132),-2,Gravity.CENTER));
         screen.setOnClickListener(v->overlay.show(false));
         setContentView(stage);
@@ -2349,7 +2378,12 @@ public final class VodActivity extends Activity {
                 android.util.Log.i("YingqiCinema","First frame rendered");
             }
             @Override public void onMediaItemTransition(MediaItem item,int reason) {
-                if(player==session){introChecked=false;media.approachingNext=false;}
+                if(player==session){
+                    introChecked=false;media.approachingNext=false;
+                    countdown.setVisibility(View.GONE);
+                    cancelNext=false;
+                    session.setPauseAtEndOfMediaItems(!prefs.getBoolean("autoplay",true));
+                }
                 if (player==session && reason!=Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     stopWaiting();
                     attempted.clear();clearGuard();incompatible.clear();
@@ -2375,6 +2409,10 @@ public final class VodActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if(player!=null && e.getKeyCode()==KeyEvent.KEYCODE_BACK && countdown.getVisibility()==View.VISIBLE){
+            if(e.getAction()==KeyEvent.ACTION_UP && !e.isCanceled())cancelCountdown();
+            return true;
+        }
         return (player!=null&&controls.handle(e)) || super.dispatchKeyEvent(e);
     }
 

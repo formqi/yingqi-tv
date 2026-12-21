@@ -36,7 +36,14 @@ final class DanmakuView extends View {
         invalidate();
     }
 
+    private List<String> blocked=java.util.Collections.emptyList();
+    private boolean safeZone;
     void configure(android.content.SharedPreferences prefs){
+        List<String> next=StreamHealth.words(prefs.getString("chatWords",""));
+        boolean safe=prefs.getBoolean("chatSafe",true);
+        if(!next.equals(blocked)||safe!=safeZone)lanes.clear();
+        blocked=next;
+        safeZone=safe;
         int size=16+3*prefs.getInt("chatSize",1);
         long duration=9000-2000*prefs.getInt("chatSpeed",1);
         float pixels=size*getResources().getDisplayMetrics().scaledDensity;
@@ -49,6 +56,11 @@ final class DanmakuView extends View {
     }
 
     void submit(List<KqtDanmaku.Message> batch, long now) {
+        if(!blocked.isEmpty()){
+            List<KqtDanmaku.Message> clean=new java.util.ArrayList<>();
+            for(KqtDanmaku.Message msg:batch)if(!StreamHealth.hidden(msg.text,blocked))clean.add(msg);
+            batch=clean;
+        }
         lanes.submit(batch, now);
         if (running) postInvalidateOnAnimation();
     }
@@ -84,7 +96,8 @@ final class DanmakuView extends View {
         long now = SystemClock.uptimeMillis();
         updateMotion(now);
         float spacing = paint.getTextSize() * 1.45f;
-        int areaHeight = Math.round(getHeight() * displayFraction);
+        int top=safeZone?Math.min(getHeight()/8, TvDesign.dp(getContext(),62)):0;
+        int areaHeight = Math.max(0,Math.round(getHeight() * displayFraction)-top);
         int maxLanes = Math.max(0, (int) ((areaHeight - paint.descent()) / spacing));
         float speed = (float) getWidth() / lanes.crossing;
         if (running) {
@@ -93,6 +106,7 @@ final class DanmakuView extends View {
         List<DanmakuLanes.Item> visible = lanes.active();
         if (visible.isEmpty()) return;
         int savedCanvas = canvas.save();
+        canvas.translate(0,top);
         canvas.clipRect(0, 0, getWidth(), areaHeight);
         for (int i = 0; i < visible.size(); i++) {
             DanmakuLanes.Item item = visible.get(i);

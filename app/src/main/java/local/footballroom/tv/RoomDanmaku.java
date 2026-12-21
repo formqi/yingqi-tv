@@ -50,6 +50,7 @@ final class RoomDanmaku {
     }
 
     void disable() {
+        if(!enabled)return;
         enabled = false;
         main.removeCallbacks(update);
         source.stop();

@@ -6,10 +6,13 @@ import org.json.*;
 final class ProfileBackup {
     final Map<String,String> links=new LinkedHashMap<>();
     final Set<String> teams=new LinkedHashSet<>();
+    final Map<String,String> history=new LinkedHashMap<>();
+    String words;
+    boolean safe=true;
     boolean danmaku,reminders;
     int color,area,theme;
     static final String[] CHAT={"chatAlpha","chatSize","chatSpeed","chatFilter"};
-    static final String[] SWITCHES={"silentPreview","lite","resumeStation","frequent","anchorAlerts","replays"};
+    static final String[] SWITCHES={"silentPreview","lite","resumeStation","frequent","anchorAlerts","replays","lowLatency","warmBackup","adaptive"};
     final Map<String,Integer> levels=new LinkedHashMap<>();
     final Map<String,Boolean> switches=new LinkedHashMap<>();
 
@@ -17,6 +20,8 @@ final class ProfileBackup {
         String text=new JSONObject().put("yingqi",1).put("links",new JSONObject(links))
                 .put("teams",new JSONArray(teams)).put("danmaku",danmaku).put("reminders",reminders)
                 .put("color",color).put("area",area).put("theme",theme)
+                .put("recent",new JSONArray(history.keySet())).put("titles",new JSONObject(history))
+                .put("words",words).put("safe",safe)
                 .put("levels",new JSONObject(levels)).put("switches",new JSONObject(switches)).toString();
         if(text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>131072) throw new JSONException("size");
         return text;
@@ -33,6 +38,20 @@ final class ProfileBackup {
             String k=iter.next(), name=links.getString(k);
             if(k.length()>2048 || name.length()>256 || name.contains("\n") || name.contains("\r")) throw new JSONException("link");
             p.links.put(k,name);
+        }
+        JSONArray recent=o.optJSONArray("recent");
+        if(recent!=null){
+            if(recent.length()>30)throw new JSONException("recent");
+            for(int i=0;i<recent.length();i++){
+                String id=recent.getString(i),title=o.getJSONObject("titles").getString(id);
+                if(id.length()>2048 || title.length()>512 || title.contains("\n") || title.contains("\r"))throw new JSONException("title");
+                p.history.put(id,title);
+            }
+        }
+        if(o.has("words")){
+            p.words=o.getString("words");
+            if(p.words.length()>320)throw new JSONException("words");
+            p.safe=o.optBoolean("safe",true);
         }
         JSONArray names=o.getJSONArray("teams");
         for(int i=0;i<names.length();i++) {

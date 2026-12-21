@@ -11,7 +11,8 @@ final class FrameWatch implements Runnable {
     private ExoPlayer player;
     private Runnable recover;
     private long position;
-    private int frames,misses;
+    private int frames;
+    private StreamHealth health=new StreamHealth();
     void start(ExoPlayer session,Runnable action){
         stop();
         player=session;
@@ -22,7 +23,7 @@ final class FrameWatch implements Runnable {
         handler.removeCallbacks(this);
         player=null;
         recover=null;
-        misses=frames=0;
+        frames=0; health=new StreamHealth();
         position=-1;
     }
     public void run(){
@@ -30,12 +31,11 @@ final class FrameWatch implements Runnable {
         if(counters!=null)counters.ensureUpdated();
         int count=counters==null?0:counters.renderedOutputBufferCount;
         long now=player.getCurrentPosition();
-        if(player.isPlaying() && player.getVideoFormat()!=null && count>0 && count==frames && now>position)
-            misses++;
-        else misses=0;
+        boolean frozen=health.frozen(player.isPlaying() && player.getVideoFormat()!=null
+                && counters!=null && position>=0 && now>position,count,frames);
         frames=count;
         position=now;
         handler.postDelayed(this,2000);
-        if(misses>=4){misses=0;recover.run();}
+        if(frozen)recover.run();
     }
 }

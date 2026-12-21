@@ -10,6 +10,8 @@ final class Companion extends NanoHTTPD {
     interface Listener { void receive(Companion source,String command,String arg); }
     private final String token="/"+UUID.randomUUID();
     private final String backup,html;
+    private volatile String games="[]";
+    void listings(String json){games=json;}
     private final Listener listener;
     private final long deadline;
     private long last;
@@ -43,6 +45,8 @@ final class Companion extends NanoHTTPD {
         if (!token.equals(s.getUri()) || SystemClock.elapsedRealtime()>=deadline)
             return reply(Response.Status.NOT_FOUND,"text/html",PhonePage.render("映栖台","连接已过期","请在电视上重新扫码。"));
         if (s.getMethod()==Method.GET) {
+            if(backup==null && s.getParameters().containsKey("games"))
+                return reply(Response.Status.OK,"application/json",games);
             if (backup!=null && s.getParameters().containsKey("file")) {
                 Response file=reply(Response.Status.OK,"application/json",backup);
                 file.addHeader("Content-Disposition","attachment; filename=yingqi.json");
@@ -63,7 +67,7 @@ final class Companion extends NanoHTTPD {
             String cmd=s.getParameters().get("cmd").get(0);
             List<String> values=s.getParameters().get("arg");
             String arg=values==null?"":values.get(0);
-            if(backup!=null ? !cmd.equals("restore") : !cmd.matches("search|channels|previous|next|toggle|prevLine|nextLine|menu|stop|back|up|down|left|right|ok"))
+            if(backup!=null ? !cmd.equals("restore") : !cmd.matches("playMatch|search|channels|previous|next|toggle|prevLine|nextLine|menu|stop|back|up|down|left|right|ok"))
                 throw new IOException();
             if(backup==null && arg.length()>60) throw new IOException();
             listener.receive(this,cmd,arg);
