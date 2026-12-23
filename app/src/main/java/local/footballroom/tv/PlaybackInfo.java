@@ -49,7 +49,16 @@ final class PlaybackInfo implements Runnable {
         boolean estimate=delay<0;
         if(estimate)delay=monitor.estimateDelay();
         String latency=delay<0?"未知":String.format(Locale.ROOT,estimate?"约 %.1f 秒（分片估算）":"%.1f 秒",delay/1000.0);
-        view.setText("解码器    "+monitor.decoder+"\n首帧    "+(monitor.firstMs==0?"等待中":monitor.firstMs+" ms")+"    ·    缓冲 "+monitor.stalls+" 次\n视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
+        String hdr="—";
+        if(format!=null&&format.colorInfo!=null){
+            int t=format.colorInfo.colorTransfer;
+            hdr=t==androidx.media3.common.C.COLOR_TRANSFER_ST2084?"HDR · PQ":
+                    t==androidx.media3.common.C.COLOR_TRANSFER_HLG?"HDR · HLG":t<=0?"—":"SDR";
+        }
+        String nominal=format==null||format.frameRate<=0?"—":String.format(Locale.ROOT,"%.2f fps",format.frameRate);
+        view.setText("动态范围    "+hdr+"    ·    视频帧率 "+nominal+
+                "\n播放模式    "+(player.isTunnelingEnabled()?"硬件隧道":"常规")+"    ·    屏幕 "+
+                (view.getDisplay()==null?"—":String.format(Locale.ROOT,"%.1f Hz",view.getDisplay().getRefreshRate()))+"\n解码器    "+monitor.decoder+"\n首帧    "+(monitor.firstMs==0?"等待中":monitor.firstMs+" ms")+"    ·    缓冲 "+monitor.stalls+" 次\n视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
                 "\n接收速度    "+speed+"\n已缓冲    "+String.format(Locale.ROOT,"%.1f 秒",player.getTotalBufferedDuration()/1000.0)+(player.isCurrentMediaItemLive()?"\n直播延迟    "+latency:"")+
                 "\n累计丢帧    "+(counters==null?"—":counters.droppedBufferCount));
         last=now; bytes=total; frames=rendered;

@@ -47,6 +47,10 @@ final class RouteMemory {
         return rows.toString();
     }
 
+    synchronized int reliability(LiveSource.Stream stream,long now){
+        return score(key(stream),now);
+    }
+
     private int score(String k,long now) {
         Long t = updated.get(k);
         return t == null || now < t || now-t >= DAY ? 0 : scores.get(k);

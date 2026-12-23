@@ -36,5 +36,10 @@
         <domain includeSubdomains="false">39.135.133.182</domain>
         <domain includeSubdomains="false">39.135.133.183</domain>
         <domain includeSubdomains="false">httplive.slave.bfgd.com.cn</domain>
+        <domain includeSubdomains="false">39.135.133.144</domain>
+        <domain includeSubdomains="false">39.135.133.148</domain>
+        <domain includeSubdomains="false">39.135.133.149</domain>
+        <domain includeSubdomains="false">39.135.133.173</domain>
+        <domain includeSubdomains="false">39.135.133.180</domain>
     </domain-config>
 </network-security-config>

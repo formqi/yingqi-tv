@@ -8,6 +8,10 @@ import android.widget.*;
 import static local.footballroom.tv.TvDesign.*;
 
 final class SettingsRows {
+    static void toggle(LinearLayout parent, Toggle toggle) {
+        space(parent);
+        parent.addView(toggle,new LinearLayout.LayoutParams(-1,dp(parent.getContext(),46)));
+    }
     private static android.graphics.drawable.StateListDrawable rowBackground(Context c){
         android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_focused},surface(c,WHITE,0,14,0));
@@ -18,7 +22,7 @@ final class SettingsRows {
     static void section(LinearLayout parent,String title){
         Context c=parent.getContext();
         TextView label=compactLabel(c,title,13,ACCENT,true);
-        label.setPadding(dp(c,10),parent.getChildCount()==0?0:dp(c,13),0,dp(c,7));
+        label.setPadding(dp(c,10),parent.getChildCount()==0?0:dp(c,5),0,0);
         parent.addView(label);
     }
     static void action(LinearLayout parent,String name,String value,Runnable click){
@@ -46,7 +50,7 @@ final class SettingsRows {
             arrow.setTextColor(on?INK:MUTED);
         });
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(c,46));
-        lp.bottomMargin=dp(c,4);
+        space(parent);
         parent.addView(row,lp);
         return row;
     }

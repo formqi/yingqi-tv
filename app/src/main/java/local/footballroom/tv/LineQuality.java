@@ -140,9 +140,13 @@ final class LineQuality {
     }
 
     static long probeNetworkSpeed(LiveSource.Stream stream) throws IOException {
+        return probeNetworkSpeed(stream,false);
+    }
+    static long probeNetworkSpeed(LiveSource.Stream stream,boolean warm) throws IOException {
         final int limit = 128 * 1024;
         final long started = System.nanoTime();
         boolean carrier = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN) || TelevisionChannels.isCablePlaylist(stream.url);
+        boolean reusable=false;
         String media = stream.url;
         long offset = 0;
         int length = limit;
@@ -159,6 +163,7 @@ final class LineQuality {
             // The penultimate segment is less likely to still be publishing at a CDN edge.
             HlsMediaPlaylist.Segment segment = segments.get(Math.max(0, segments.size() - 2));
             if (segment.hasGapTag) return 0;
+            reusable=warm&&segment.byteRangeLength==C.LENGTH_UNSET&&segment.fullSegmentEncryptionKeyUri==null&&segment.drmInitData==null;
             media = UriUtil.resolve(playlist.baseUri, segment.url);
             if (segment.byteRangeLength != C.LENGTH_UNSET) {
                 length = (int) Math.min(limit, segment.byteRangeLength);
@@ -174,14 +179,21 @@ final class LineQuality {
                 type = type.toLowerCase(Locale.ROOT);
                 if (type.startsWith("text/html") || type.contains("json")) return 0;
             }
-            byte[] buffer = new byte[8192];
+            byte[] buffer = new byte[length];
             int total = 0;
             while (total < length && !Thread.currentThread().isInterrupted()) {
-                int read = input.read(buffer, 0, Math.min(buffer.length, length - total));
+                int read = input.read(buffer,total,length-total);
                 if (read == -1) break;
                 total += read;
             }
             if (total < 32 * 1024 || Thread.currentThread().isInterrupted()) return 0;
+            if(reusable&&total==limit&&connection.getResponseCode()==206){
+                String range=connection.getHeaderField("Content-Range");
+                if(range!=null&&range.startsWith("bytes 0-131071/"))try{
+                    if(Long.parseLong(range.substring(range.indexOf('/')+1))>total)
+                        NeighborData.save(media,buffer,android.os.SystemClock.elapsedRealtime());
+                }catch(NumberFormatException ignored){}
+            }
             return total * 1_000_000_000L / Math.max(1L, System.nanoTime() - started);
         } finally {
             connection.disconnect();

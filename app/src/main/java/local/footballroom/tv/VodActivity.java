@@ -109,7 +109,7 @@ public final class VodActivity extends Activity {
         TvDesign.pill(b,parent==tabs||parent==filters);
         b.setOnClickListener(v->click.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,px(36));
-        lp.rightMargin=px(6);
+        if(parent!=tabs)lp.setMarginEnd(px(TvDesign.CONTROL_GAP));
         parent.addView(b,lp);
         return b;
     }

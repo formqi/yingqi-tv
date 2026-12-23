@@ -12,10 +12,14 @@ final class RouteProbes {
         this.routes=routes;
     }
     private final Map<String,Long> checked=new ConcurrentHashMap<>();
+    void failed(LiveSource.Stream stream){checked.remove(stream.url);}
     boolean prepared(List<LiveSource.Stream> candidates){
         long now=SystemClock.elapsedRealtime();
-        candidates.sort((a,b)->Long.compare(checked.getOrDefault(b.url,0L),checked.getOrDefault(a.url,0L)));
-        return !candidates.isEmpty()&&now<checked.getOrDefault(candidates.get(0).url,0L);
+        long wall=System.currentTimeMillis();
+        candidates.sort((a,b)->Integer.compare(routes.reliability(b,wall),routes.reliability(a,wall)));
+        candidates.sort((a,b)->Boolean.compare(checked.getOrDefault(b.url,0L)>now&&routes.reliability(b,wall)>=0,
+                checked.getOrDefault(a.url,0L)>now&&routes.reliability(a,wall)>=0));
+        return !candidates.isEmpty()&&routes.reliability(candidates.get(0),wall)>=0&&now<checked.getOrDefault(candidates.get(0).url,0L);
     }
     void warmStation(TelevisionChannels.Station station){
         for(String address:station.addresses){
@@ -24,7 +28,7 @@ final class RouteProbes {
                 for(LiveSource.Stream stream:LiveSource.streams(address)){
                     if(Thread.currentThread().isInterrupted())return;
                     if(checked.getOrDefault(stream.url,0L)>SystemClock.elapsedRealtime())return;
-                    if(LineQuality.probeNetworkSpeed(stream)>0){
+                    if(LineQuality.probeNetworkSpeed(stream,true)>0){
                         long now=SystemClock.elapsedRealtime();
                         checked.entrySet().removeIf(e->e.getValue()<now);
                         checked.put(stream.url,now+45000);
@@ -73,7 +77,14 @@ final class RouteProbes {
         } finally {
             for (Future<?> probe : pending) probe.cancel(true);
         }
+        long wall=System.currentTimeMillis();
+        speeds.replaceAll((stream,speed)->weightedSpeed(speed,routes.reliability(stream,wall)));
         LineQuality.sortByNetworkSpeed(candidates, speeds);
+    }
+
+    static long weightedSpeed(long speed,int rating){
+        if(speed<=0)return 0;
+        return Math.max(1,Math.round(speed*(rating<0?1.0/(1-rating):1+rating*0.12)));
     }
 
     Map<LiveSource.Stream, LineQuality> probeInitialQualities(List<LiveSource.Stream> candidates) throws Exception {

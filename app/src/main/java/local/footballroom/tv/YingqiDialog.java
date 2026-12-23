@@ -89,7 +89,7 @@ final class YingqiDialog extends Dialog {
         if (b.adapter!=null) {
             if (b.listHeader!=null) panel.addView(b.listHeader,new LinearLayout.LayoutParams(-1,-2));
             list.setDivider(new ColorDrawable(Color.TRANSPARENT));
-            list.setDividerHeight(d(5));
+            list.setDividerHeight(d(TvDesign.CONTROL_GAP));
             list.setChoiceMode(b.mode);
             list.setSelector(new ColorDrawable(Color.TRANSPARENT));
             list.setDrawSelectorOnTop(false);
@@ -166,7 +166,7 @@ final class YingqiDialog extends Dialog {
                     dismiss();
                 });
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(Math.min(d(124),(cap-d(56))/b.labels.size()),d(42));
-                if (footer.getChildCount()>0) lp.leftMargin=d(7);
+                if (footer.getChildCount()>0) lp.leftMargin=d(TvDesign.CONTROL_GAP);
                 footer.addView(action,lp);
                 buttons.put(key,action);
             }

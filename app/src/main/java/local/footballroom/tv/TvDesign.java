@@ -11,6 +11,17 @@ import android.text.TextUtils;
 import android.widget.TextView;
 
 final class TvDesign {
+    // The container owns the gaps, including between different kinds of controls.
+    static final int CONTROL_GAP = 9;
+    static void space(LinearLayout group) {
+        if (group.getDividerDrawable()!=null) return;
+        android.graphics.drawable.GradientDrawable gap=new android.graphics.drawable.GradientDrawable();
+        gap.setColor(android.graphics.Color.TRANSPARENT);
+        int size=dp(group.getContext(),CONTROL_GAP);
+        gap.setSize(size,size);
+        group.setDividerDrawable(gap);
+        group.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+    }
     static final int ACTION_INSET=12;
     static void styleAction(TextView button){
         button.setTextSize(15);
@@ -122,6 +133,7 @@ final class TvDesign {
     }
     static void island(LinearLayout row){
         Context c=row.getContext();
+        space(row);
         int inset=dp(c,4);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setPadding(inset,inset,inset,inset);
