@@ -13,7 +13,8 @@ final class PlaybackInfo implements Runnable {
     private final LiveMonitor monitor;
     private final ExoPlayer player;
     private final RoomLoadingView.LineTransfer transfer;
-    private long last, bytes;
+    private long last,bytes,windowAt,windowBytes,mediaAt;
+    private String measured="采样中";
     private int frames;
     private YingqiDialog dialog;
 
@@ -42,6 +43,13 @@ final class PlaybackInfo implements Runnable {
         String fps=last==0 || counters==null || rendered<frames || elapsed<=0 ? "—" :
                 String.format(Locale.ROOT,"%.1f fps",1000.0*(rendered-frames)/elapsed);
         String speed=last==0 || elapsed<=0?"—":String.format(Locale.ROOT,"%.0f KB/s",(total-bytes)*1000.0/elapsed/1024);
+        long edge=player.getCurrentPosition()+player.getTotalBufferedDuration();
+        if(windowAt==0||edge<mediaAt||total<windowBytes){
+            windowAt=now;mediaAt=edge;windowBytes=total;
+        }else if(now-windowAt>=5000&&edge-mediaAt>1000&&total>windowBytes){
+            measured=String.format(Locale.ROOT,"%.2f Mbps",.008*(total-windowBytes)/(edge-mediaAt));
+            windowAt=now;mediaAt=edge;windowBytes=total;
+        }
         String size=format!=null && format.width>0 && format.height>0 ? format.width+" × "+format.height : "—";
         String bitrate=format!=null && format.bitrate>0?String.format(Locale.ROOT,"%.2f Mbps",format.bitrate/1e6):"来源未提供";
         String codec=format==null?"—":format.codecs!=null?format.codecs:String.valueOf(format.sampleMimeType);
@@ -59,7 +67,7 @@ final class PlaybackInfo implements Runnable {
         view.setText("动态范围    "+hdr+"    ·    视频帧率 "+nominal+
                 "\n播放模式    "+(player.isTunnelingEnabled()?"硬件隧道":"常规")+"    ·    屏幕 "+
                 (view.getDisplay()==null?"—":String.format(Locale.ROOT,"%.1f Hz",view.getDisplay().getRefreshRate()))+"\n解码器    "+monitor.decoder+"\n首帧    "+(monitor.firstMs==0?"等待中":monitor.firstMs+" ms")+"    ·    缓冲 "+monitor.stalls+" 次\n视频编码    "+codec+"\n分辨率    "+size+"\n渲染帧率    "+fps+"\n视频标称码率    "+bitrate+
-                "\n接收速度    "+speed+"\n已缓冲    "+String.format(Locale.ROOT,"%.1f 秒",player.getTotalBufferedDuration()/1000.0)+(player.isCurrentMediaItemLive()?"\n直播延迟    "+latency:"")+
+                "\n音视频码率估算    "+measured+"    ·    接收 "+speed+"\n已缓冲    "+String.format(Locale.ROOT,"%.1f 秒",player.getTotalBufferedDuration()/1000.0)+(player.isCurrentMediaItemLive()||latency.startsWith("约")?"\n直播延迟    "+latency:"")+
                 "\n累计丢帧    "+(counters==null?"—":counters.droppedBufferCount));
         last=now; bytes=total; frames=rendered;
         view.postDelayed(this,1000);

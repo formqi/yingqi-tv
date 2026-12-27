@@ -23,6 +23,7 @@ final class ReplayGuide {
     }
     static boolean sameRoom(String saved,String key){
         if(saved.equals(key))return true;
+        if(HaixingPortal.room(saved)||HaixingPortal.room(key))return HaixingPortal.canonical(saved).equals(HaixingPortal.canonical(key));
         if(!LiveSource.isDirectoryRoom(saved)||!LiveSource.isDirectoryRoom(key))return false;
         return saved.substring(saved.indexOf("/live/")).replace("/","")
                 .equals(key.substring(key.indexOf("/live/")).replace("/",""));

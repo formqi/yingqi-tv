@@ -22,7 +22,7 @@ final class LiveSource {
     static final String DESKTOP_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     static final String HOME = "https://11254shop.top";
-    private static final List<String> DOMAINS = Arrays.asList(HOME, "https://hxty4.com");
+    static final List<String> DOMAINS = Arrays.asList(HOME, "https://hxty4.com");
     private static final int PAGE_LIMIT = 100;
 
     interface PageLoader {
@@ -48,21 +48,28 @@ final class LiveSource {
         }
 
         List<Stream> open() throws Exception {
-            Exception firstFailure = null;
-            for (String endpoint : endpoints) {
-                try {
-                    return streams(endpoint);
-                } catch (Exception failure) {
-                    if (firstFailure == null) firstFailure = failure;
+            if(HaixingPortal.modern(url))return streams(url);
+            Exception first=null;
+            for(String endpoint:endpoints){
+                try{return streams(endpoint);}
+                catch(Exception error){
+                    if(Thread.currentThread().isInterrupted())throw error;
+                    if(first==null)first=error;
                 }
             }
-            throw firstFailure;
+            if(first!=null)throw first;
+            return streams(url);
         }
     }
 
     static final class Stream {
         final String label, url, mimeType, referer;
+        final String broadcastId;
         Stream(String label, String url, String mimeType, String referer) {
+            this(label,url,mimeType,referer,"");
+        }
+        Stream(String label, String url, String mimeType, String referer,String broadcastId) {
+            this.broadcastId=broadcastId;
             this.label = label;
             this.url = url;
             this.mimeType = mimeType;
@@ -124,6 +131,7 @@ final class LiveSource {
             try {
                 int lastPage = 1;
                 for (int page = 1; page <= lastPage; page++) {
+                    if(Thread.currentThread().isInterrupted()) throw new InterruptedException();
                     JSONObject data = loader.load(origin + "/live?pageNum=" + page);
                     JSONObject listing = data.getJSONObject("liveAnchorList");
                     int current = listing.optInt("current", data.optInt("livePageNum", -1));
@@ -167,7 +175,8 @@ final class LiveSource {
     }
 
     static String favoriteLabel(String url) throws Exception {
-        return favoriteLabel(props(url).getJSONObject("liveDetailProp"));
+        if(HaixingPortal.modern(url))return HaixingPortal.label(url);
+        return favoriteLabel(resolveRoom(url,LiveSource::props).data.getJSONObject("liveDetailProp"));
     }
 
     static String favoriteLabel(JSONObject room) {
@@ -177,13 +186,43 @@ final class LiveSource {
         return (sport.isEmpty() ? "" : sport + " · ") + SportsCatalog.HAIXING + " · " + nickname;
     }
 
+    static final class RoomPage {
+        final String url;
+        final JSONObject data;
+        RoomPage(String url,JSONObject data){this.url=url;this.data=data;}
+    }
+    static RoomPage resolveRoom(String url,PageLoader loader)throws Exception{
+        try{
+            JSONObject data=loader.load(url);
+            if(data.optJSONObject("liveDetailProp")==null)throw new IOException("未读到房间资料");
+            return new RoomPage(url,data);
+        }catch(IOException|org.json.JSONException unavailable){
+            if(Thread.currentThread().isInterrupted())throw unavailable;
+            for(String origin:DOMAINS){
+                if(!url.startsWith(origin+"/live/"))continue;
+                String path=new URL(url).getPath();
+                if(!path.matches("/live/[0-9]+/?"))throw unavailable;
+                String alternate=DOMAINS.get(1-DOMAINS.indexOf(origin))+path;
+                JSONObject data=loader.load(alternate);
+                String id=path.substring(6).replace("/","");
+                if(!id.equals(data.getJSONObject("liveDetailProp").optString("roomId")))
+                    throw new IOException("备用页面房间号不一致");
+                return new RoomPage(alternate,data);
+            }
+            throw unavailable;
+        }
+    }
+
     static List<Stream> streams(String value) throws Exception {
         List<Stream> streams = new ArrayList<>();
         if (!isRoom(value)) {
             streams.add(new Stream("直链", value, mime(value), null));
             return streams;
         }
-        JSONObject data = props(value);
+        if(HaixingPortal.modern(value))return HaixingPortal.streams(value);
+        RoomPage resolved=resolveRoom(value,LiveSource::props);
+        value=resolved.url;
+        JSONObject data = resolved.data;
         JSONObject room = data.getJSONObject("liveDetailProp");
         if (room.optInt("status") != 1) throw new IOException("主播未开播，可以稍后刷新。");
         if (!data.optBoolean("canPlay") || data.optBoolean("playBack")) {
@@ -209,7 +248,7 @@ final class LiveSource {
         return streams;
     }
 
-    private static JSONObject props(String address) throws Exception {
+    static JSONObject props(String address) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(8000);

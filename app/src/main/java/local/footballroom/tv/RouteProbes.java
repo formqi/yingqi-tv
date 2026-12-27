@@ -97,14 +97,17 @@ final class RouteProbes {
             LineQuality cached = routes.lookup(candidate,SystemClock.elapsedRealtime());
             if (cached != null) found.put(candidate,cached);
         }
+        boolean sea=HaixingPortal.modern(candidates.get(0).referer);
         for (int index : routes.order(candidates,found,System.currentTimeMillis())) {
             LiveSource.Stream stream = candidates.get(index);
             if (found.containsKey(stream) || !LineQuality.canProbe(stream)) continue;
+            if(sea&&(!androidx.media3.common.MimeTypes.VIDEO_FLV.equals(stream.mimeType)
+                || (!"ori".equals(stream.label)&&!"ud".equals(stream.label))))continue;
             pending.add(probes.submit(() -> new java.util.AbstractMap.SimpleImmutableEntry<>(stream, readLineQuality(stream))));
             if (pending.size() == 5) break;
         }
         try {
-            long stop = SystemClock.elapsedRealtime() + (found.isEmpty() ? 950 : 400);
+            long stop = SystemClock.elapsedRealtime() + (sea ? 1250 : found.isEmpty() ? 950 : 400);
             for (int i = 0; i < pending.size(); i++) {
                 Future<Map.Entry<LiveSource.Stream, LineQuality>> next = probes.poll(
                         Math.max(0, stop - SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS);

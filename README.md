@@ -14,25 +14,25 @@
 
 ![映栖台 1.4 安卓电视首页](docs/images/home-14.jpg)
 
-## 下载 1.7
+## 下载 1.8
 
 安装文件也可以从 [GitHub Releases](https://github.com/formqi/yingqi-tv/releases/latest) 下载。
 
 | 设备 | 文件 | 怎么用 |
 | --- | --- | --- |
-| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.7/yingqi-android-tv-1.7.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
-| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.7/yingqi-android-mobile-1.7.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
+| 安卓电视、电视盒子 | [电视版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.8/yingqi-android-tv-1.8.apk) | 安装后用遥控器浏览。播放时按 ↓ 呼出底部菜单 |
+| 安卓手机 | [手机版 APK](https://github.com/formqi/yingqi-tv/releases/download/release-1.8/yingqi-android-mobile-1.8.apk) | 支持触屏和横竖屏，点画面呼出控制菜单 |
 
-安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.7/SHA256SUMS)
+安卓两个版本均要求 Android 5.0 或更新版本。[文件校验值](https://github.com/formqi/yingqi-tv/releases/download/release-1.8/SHA256SUMS)
 
 下载徽章统计所有 Release 附件，包括校验文件和重复下载。旧版本可在 Releases 中找到。
 
-## 1.7 新功能
+## 1.8 新功能
 
-- **两场比赛来回看**。长按确认键选「选择第二场」，全屏播放时按 ↑ 切换。目标线路检查失败时，当前直播继续播放。
-- **记住喜欢的解说**。能识别解说的房间支持设置「优先此解说」，首页会优先展示相关场次。
-- **播放调校**。可以调节音频偏移、卡顿后追赶直播和硬件隧道。按 ↓ 打开底栏的「信息」，查看帧率、动态范围和缓冲情况。
-- **电视频道**。长按频道可收藏、置顶、隐藏或改名。支持全天节目单、多订阅和订阅回退。回看需要频道提供相应服务。
+- **赛事回放**　按日期、联赛、球队找近 72 小时的比赛。退出后再点同一场，可以接着看。
+- **线路与画质**　按遥控器菜单键直接换线。海星支持原画和本场弹幕，实际画质以播放器显示的分辨率为准。
+- **直播首页**　常看的解说可以优先显示，焦点附近的封面优先加载。遇到断流时，播放器会尝试其他线路。
+- **影视搜索**　完整片名优先，手机竖屏也能浏览详情和选集。
 
 [影视操作说明](docs/vod.md) · [本次更新](docs/release-notes.md)
 

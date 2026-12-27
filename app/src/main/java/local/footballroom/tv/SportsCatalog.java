@@ -31,9 +31,10 @@ final class SportsCatalog {
     static final String KQT = "看球通", SOMI = "So米", LIVE178 = "178直播";
     static final String BALL74 = "74体育/球吧", BALL88 = "88看球", RAIN = "雨燕/7Live", JR = "JRKAN";
     static final String TIANTIAN = "天天看球";
+    static final String XIXI="西西直播",ZBB="直播吧",KAN="看球吧";
     static final String[] SOURCES = {
             HAIXING, LIVE178, KQT, BALL74, DAMI, COFFEE, SOMI, BALL88, RAIN, JR, TIANTIAN,
-            EsportsCatalog.BILI, EsportsCatalog.HUYA
+            EsportsCatalog.BILI, EsportsCatalog.HUYA, XIXI, ZBB, KAN
     };
     private static final String COFFEE_ORIGIN = "https://kafeizhibo.cc";
     private static final String RAIN_API = "https://json.ncctrials.com", RAIN_ORIGIN = "https://857zb2.com";
@@ -49,7 +50,7 @@ final class SportsCatalog {
         final String favoriteUrl;
         final Playback playback;
         long kickoff;
-        String phase="";
+        String phase="",anchor="";
         String cover = "", homeScore = "", awayScore = "", competition;
 
         String homeBadge="",awayBadge="",leagueBadge="";
@@ -94,8 +95,8 @@ final class SportsCatalog {
         }
 
         static Event room(LiveSource.Room room) {
-            return new Event(HAIXING, room.sport, room.title, room.anchor, room.url, "",
-                    room.url, room::open).presentation(room.cover, "", "");
+            return new Event(HAIXING, room.sport, room.title, room.anchor, HaixingPortal.canonical(room.url), "",
+                    HaixingPortal.canonical(room.url), room::open).presentation(room.cover, "", "");
         }
     }
 
@@ -110,6 +111,7 @@ final class SportsCatalog {
                 List<Event> rooms = new ArrayList<>();
                 for (LiveSource.Room room : LiveSource.directory()) rooms.add(Event.room(room));
                 return rooms;
+            case XIXI: case ZBB: case KAN: return SportsExtra.load(source,schedule);
             case COFFEE: return coffee(schedule);
             case DAMI: return dami(schedule);
             case BALL74: return ball74();
@@ -301,45 +303,61 @@ final class SportsCatalog {
                 return streams;
             }), absolute(COFFEE_ORIGIN, str(row,"screenshot","cover_image")), str(row,"home_score"), str(row,"away_score"));
             Event item=result.get(room);
-            if(item!=null)item.timing(match,match.optLong("start_time_int")*1000L);
+            if(item!=null){
+                item.timing(match,match.optLong("start_time_int")*1000L);
+                item.anchor=str(row,"nickname","nick_name","anchor_name");
+                for(JSONObject a:rows(row.opt("archors")))if(roomId.equals(str(a,"room_id")))
+                    item.anchor=str(a,"nickname","nick_name","anchor_name","name");
+            }
         }
         return new ArrayList<>(result.values());
     }
 
+    private static final String[] DAMI_SITES={"https://damizhibo.com","https://www.damizhibo.com","https://oneball.live"};
     private static List<Event> dami(List<MatchGuide.Fixture> schedule) throws Exception {
         Exception failure = null;
-        for (String site : new String[]{"https://damizhibo.com","https://oneball.live"}) {
+        for (String site : DAMI_SITES) {
             try {
                 Object feed = json(site + "/list.json", site);
                 if (!(feed instanceof JSONArray)) throw new IOException("赛事目录格式变化");
+                List<MatchGuide.Fixture> local=new ArrayList<>();
                 Map<String,String> types = new LinkedHashMap<>();
-                for (Element card : Jsoup.parse(request(site + "/?lang=zh-CN", site, null, Collections.emptyMap()))
+                try{for (Element card : Jsoup.parse(request(site + "/?lang=zh-CN", site, null, Collections.emptyMap()))
                         .select(".match-card[data-match-id]")) {
                     types.put(card.attr("data-match-id"), card.attr("data-match-type"));
-                }
+                }}catch(Exception ignored){ /* JSON still identifies many leagues. */ }
                 Map<String,Event> result = new LinkedHashMap<>();
                 for (JSONObject row : rows(feed)) {
                     String id = str(row,"nami_id");
                     String kind = str(row,"match_type","sport","type");
                     String leagueName = str(row,"league","league_name","competition");
-                    MatchGuide.collect(schedule,sport(kind.isEmpty() && types.containsKey(id) ? types.get(id) : kind,leagueName),
+                    MatchGuide.collect(local,sport(kind.isEmpty() && types.containsKey(id) ? types.get(id) : kind,leagueName),
                             leagueName,str(row,"home_team"),str(row,"away_team"),MatchGuide.chinaTime(str(row,"match_time")));
                     if (rows(row.opt("signals")).isEmpty() || !recentlyStarted(str(row,"match_time"))) continue;
                     String type = str(row, "match_type","sport","type");
                     put(result, event(DAMI, type.isEmpty() ? (types.containsKey(id) ? types.get(id) : "") : type, str(row,"title"),
                             str(row,"league","league_name","competition"), str(row,"home_team"), str(row,"away_team"), id, () -> {
                         List<LiveSource.Stream> streams = new ArrayList<>();
-                        for (JSONObject fresh : rows(json(site + "/list.json", site))) {
-                            if (!id.equals(str(fresh,"nami_id"))) continue;
-                            for (JSONObject signal : rows(fresh.opt("signals"))) {
-                                if (safeRoom(signal)) stream(streams, str(signal,"label"), str(signal,"url"), site + "/live/" + id + ".html");
-                            }
+                        List<String> hosts=new ArrayList<>(java.util.Arrays.asList(DAMI_SITES));
+                        hosts.remove(site);hosts.add(0,site);
+                        for(String host:hosts){
+                            try{
+                                for(JSONObject fresh:rows(json(host+"/list.json",host))){
+                                    if(!id.equals(str(fresh,"nami_id"))||!str(row,"home_team").equals(str(fresh,"home_team"))
+                                            ||!str(row,"away_team").equals(str(fresh,"away_team")))continue;
+                                    for(JSONObject signal:rows(fresh.opt("signals")))if(safeRoom(signal))
+                                        stream(streams,str(signal,"label"),str(signal,"url"),host+"/live/"+id+".html");
+                                }
+                                if(!streams.isEmpty())break;
+                            }catch(Exception ignored){}
                         }
                         return streams;
                     }));
                     Event item=result.get(id);
                     if(item!=null)item.timing(row,MatchGuide.chinaTime(str(row,"match_time")));
                 }
+                if(result.isEmpty()&&!site.equals(DAMI_SITES[DAMI_SITES.length-1]))continue;
+                if(schedule!=null)schedule.addAll(local);
                 return new ArrayList<>(result.values());
             } catch (Exception ex) { failure = ex; }
         }
@@ -362,6 +380,8 @@ final class SportsCatalog {
                 }
                 return streams;
             }), absolute(site, str(row,"cover")), "", "");
+            Event item=result.get(id);
+            if(item!=null)item.anchor=str(row,"nickName","anchorName","nickname");
         }
         return new ArrayList<>(result.values());
     }
@@ -441,14 +461,25 @@ final class SportsCatalog {
                 return streams;
             }), absolute(RAIN_ORIGIN, str(row,"cover","screenshot","coverUrl")), str(row,"hostScore"), str(row,"guestScore"));
             Event item=events.get(str(row,"scheduleId"));
-            if(item!=null)item.badges(row,RAIN_ORIGIN);
+            if(item!=null){
+                item.badges(row,RAIN_ORIGIN);
+                if(anchors.size()==1)item.anchor=str(anchors.get(0),"nickName","nickname");
+            }
         }
         return new ArrayList<>(events.values());
     }
 
     private static List<Event> ball74() throws Exception {
+        java.util.Set<String> seen=new java.util.HashSet<>();
         Map<String,Event> events = new LinkedHashMap<>();
-        for (JSONObject row : rows(json(BALL74_ORIGIN + "/api/matches?page=1&page_size=40&status=live", BALL74_ORIGIN))) {
+        for (int page=1;page<=100;page++) {
+          if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+          List<JSONObject> batch;
+          try{batch=rows(json(BALL74_ORIGIN + "/api/matches?page="+page+"&page_size=40&status=live", BALL74_ORIGIN));}
+          catch(Exception error){if(events.isEmpty())throw error;break;}
+          int before=seen.size();
+          for (JSONObject row : batch) {
+            if(!seen.add(str(row,"id")))continue;
             String id = str(row,"id");
             put(events,event(BALL74,str(child(row,"category"),"key"),str(row,"title"),str(child(row,"competition"),"name"),
                     str(child(row,"home_team"),"name"),str(child(row,"away_team"),"name"),id,() -> {
@@ -473,6 +504,8 @@ final class SportsCatalog {
             }), absolute(BALL74_ORIGIN, str(row,"thumbnail","cover")), str(row,"home_score"), str(row,"away_score"));
             Event item=events.get(id);
             if(item!=null)item.badges(row,BALL74_ORIGIN);
+          }
+          if(batch.size()<40||seen.size()==before)break;
         }
         return new ArrayList<>(events.values());
     }

@@ -10,8 +10,8 @@ android {
         applicationId 'local.footballroom.tv'
         minSdk 21
         targetSdk 34
-        versionCode 57
-        versionName '1.7'
+        versionCode 58
+        versionName '1.8'
     }
     flavorDimensions += 'device'
     productFlavors {
@@ -22,6 +22,10 @@ android {
             dimension 'device'
             applicationIdSuffix '.mobile'
         }
+    }
+    // Opt-in local trial only. No vendor binaries are tracked or bundled by default.
+    if (project.hasProperty('lebLibs')) {
+        sourceSets.main.jniLibs.srcDir(file(project.property('lebLibs')))
     }
     compileOptions {
         coreLibraryDesugaringEnabled true

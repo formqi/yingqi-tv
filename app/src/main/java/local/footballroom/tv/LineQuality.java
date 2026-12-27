@@ -58,17 +58,39 @@ final class LineQuality {
                                    Map<LiveSource.Stream,Integer> ratings) {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < streams.size(); i++) order.add(i);
+        Map<LiveSource.Stream,LineQuality> ranked=new java.util.HashMap<>(known);
+        // The paired HLS and FLV URLs describe the same video. Share the
+        // measurement only for ranking, without labelling an untested line as tested.
+        for(LiveSource.Stream s:streams){
+            if(s.broadcastId.isEmpty()||known.containsKey(s))continue;
+            for(LiveSource.Stream other:streams){
+                if(s.broadcastId.equals(other.broadcastId)&&known.get(other)!=null
+                        &&s.label.equals(other.label)&&sameRendition(s.url,other.url)){
+                    ranked.put(s,known.get(other));break;
+                }
+            }
+        }
         Collections.sort(order, (left, right) -> {
             LiveSource.Stream a = streams.get(left), b = streams.get(right);
-            int quality = Integer.compare(height(b, known), height(a, known));
+            int quality = Integer.compare(height(b, ranked), height(a, ranked));
             if (quality != 0) return quality;
+            int original=Boolean.compare(!b.broadcastId.isEmpty()&&"ori".equals(b.label),!a.broadcastId.isEmpty()&&"ori".equals(a.label));
+            if(original!=0)return original;
             int stability = Integer.compare(ratings.getOrDefault(b,0),ratings.getOrDefault(a,0));
             if (stability != 0) return stability;
+            int flv=Boolean.compare(!b.broadcastId.isEmpty()&&MimeTypes.VIDEO_FLV.equals(b.mimeType),!a.broadcastId.isEmpty()&&MimeTypes.VIDEO_FLV.equals(a.mimeType));
+            if(flv!=0)return flv;
             int hls = Boolean.compare(MimeTypes.APPLICATION_M3U8.equals(b.mimeType),
                     MimeTypes.APPLICATION_M3U8.equals(a.mimeType));
             return hls != 0 ? hls : Boolean.compare(known.get(a) == null, known.get(b) == null);
         });
         return order;
+    }
+
+    private static boolean sameRendition(String a,String b){
+        String suffix="https://pull.xzss.tv/";
+        if(!a.startsWith(suffix)||!b.startsWith(suffix))return false;
+        return a.replaceFirst("[.](flv|m3u8)(?=\\?|$)","").equals(b.replaceFirst("[.](flv|m3u8)(?=\\?|$)",""));
     }
 
     static void sortByNetworkSpeed(List<LiveSource.Stream> streams, Map<LiveSource.Stream, Long> speeds) {
@@ -101,17 +123,30 @@ final class LineQuality {
         }
     }
 
+    static String advertised(LiveSource.Stream stream){
+        if(!LebSource.isRtc(stream)&&!HaixingPortal.modern(stream.referer))return "分辨率待识别";
+        switch(stream.label){
+            case "ud":return "标称 1080P";
+            case "hd":return "标称 720P";
+            case "sd":return "标称 480P";
+            case "ld":return "标称 360P";
+            default:return "分辨率待识别";
+        }
+    }
+
     static String protocol(LiveSource.Stream stream) {
+        if(LebSource.isRtc(stream))return "WebRTC";
         if (MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) return "HLS";
         if (MimeTypes.VIDEO_FLV.equals(stream.mimeType)) return "FLV";
         return "MP4";
     }
 
     static boolean canProbe(LiveSource.Stream stream) {
-        return !MimeTypes.VIDEO_MP4.equals(stream.mimeType);
+        return !LebSource.isRtc(stream)&&!MimeTypes.VIDEO_MP4.equals(stream.mimeType);
     }
 
     static LineQuality probe(LiveSource.Stream stream) throws IOException {
+        if(LebSource.isRtc(stream))return null;
         if (MimeTypes.VIDEO_FLV.equals(stream.mimeType)) {
             return extract(stream.url, stream.referer, new FlvExtractor());
         }
@@ -143,6 +178,7 @@ final class LineQuality {
         return probeNetworkSpeed(stream,false);
     }
     static long probeNetworkSpeed(LiveSource.Stream stream,boolean warm) throws IOException {
+        if(LebSource.isRtc(stream))return 0;
         final int limit = 128 * 1024;
         final long started = System.nanoTime();
         boolean carrier = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN) || TelevisionChannels.isCablePlaylist(stream.url);

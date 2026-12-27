@@ -13,7 +13,7 @@ final class PhoneLink extends NanoHTTPD {
     // Keep the browser preview and the non-JavaScript fallback in sync.
     private static final String INVISIBLE = "[\\u200B-\\u200F\\u2060\\uFEFF]";
     private static final String ROOM = "(?:^|[\\s（(【<：])(?:https?://)?(?:www\\.)?"
-            + "((?:11254shop\\.top|hxty4\\.com)/live/[0-9]+)/?(?:%E2%80%8[B-F]|%EF%BB%BF|%20)*"
+            + "((?:11254shop\\.top|hxty4\\.com|hx\\.live|sban\\.top)/live/[0-9]+)/?(?:%E2%80%8[B-F]|%EF%BB%BF|%20)*"
             + "(?:[?#][^\\s]*)?(?=$|[\\s）)】>，。！])";
     private static final Pattern ROOM_PATTERN = Pattern.compile(ROOM, Pattern.CASE_INSENSITIVE);
 

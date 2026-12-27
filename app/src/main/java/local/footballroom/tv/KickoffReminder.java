@@ -15,7 +15,7 @@ public final class KickoffReminder extends BroadcastReceiver {
 
     static List<MatchGuide.Fixture> all(Context c) {
         Map<String,MatchGuide.Fixture> byTime = new LinkedHashMap<>();
-        for (String source : new String[]{SportsCatalog.DAMI,SportsCatalog.LIVE178,SportsCatalog.COFFEE}) {
+        for (String source : new String[]{SportsCatalog.DAMI,SportsCatalog.LIVE178,SportsCatalog.COFFEE,SportsCatalog.XIXI,SportsCatalog.ZBB,SportsCatalog.KAN}) {
             try {
                 JSONArray rows = new JSONArray(prefs(c).getString(source,"[]"));
                 for (int i=0;i<rows.length();i++) {

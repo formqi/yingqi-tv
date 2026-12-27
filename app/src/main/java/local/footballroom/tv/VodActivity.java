@@ -33,6 +33,15 @@ public final class VodActivity extends Activity {
     private VodInput inputServer;
     private YingqiDialog inputCode;
 
+    @Override protected void onSaveInstanceState(Bundle state){
+        if(player!=null&&current!=null){
+            checkpoint();
+            state.putString("film18",current.key());
+            state.putBoolean("play18",player.getPlayWhenReady());
+        }
+        state.putString("term18",keyword);
+        super.onSaveInstanceState(state);
+    }
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=getSharedPreferences("cinema",MODE_PRIVATE);
@@ -47,6 +56,13 @@ public final class VodActivity extends Activity {
         TvDesign.apply(getSharedPreferences("kickoff",MODE_PRIVATE).getInt("theme",DEFAULT_THEME));
         buildHome();
         refreshHeat();
+        if(state!=null){
+            JSONObject row=history.entries.get(state.getString("film18",""));
+            if(row!=null)for(Source site:sources)if(site.url.equals(row.optString("site"))){
+                open(new Film(site,row));playOnMatch=state.getBoolean("play18",false);return;
+            }
+            if(!state.getString("term18","").isEmpty()){search(state.getString("term18"));return;}
+        }
         if(getIntent().getBooleanExtra("updates",false)){library(1);updatesOnly=true;render(true);}
         if(getIntent().hasExtra("replay"))try{
             JSONObject row=new JSONObject(getIntent().getStringExtra("replay"));
@@ -108,7 +124,7 @@ public final class VodActivity extends Activity {
         b.setSingleLine(true);
         TvDesign.pill(b,parent==tabs||parent==filters);
         b.setOnClickListener(v->click.run());
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,px(36));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,px(getResources().getBoolean(R.bool.mobile_app)?44:36));
         if(parent!=tabs)lp.setMarginEnd(px(TvDesign.CONTROL_GAP));
         parent.addView(b,lp);
         return b;
@@ -385,7 +401,24 @@ public final class VodActivity extends Activity {
             main.postDelayed(this,60020-System.currentTimeMillis()%60000);
         }
     };
+    private boolean layoutDirty;
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        if(page==null)return;
+        if(player!=null){layoutDirty=true;return;}
+        if(detailPage==null)buildHome();
+        else{
+            layoutDirty=true;
+            if(detailPage.getChildCount()==2){
+                detailPage.getChildAt(0).setVisibility(config.screenWidthDp<540?View.GONE:View.VISIBLE);
+                detailPage.getChildAt(1).setPadding(config.screenWidthDp<540?0:px(24),0,0,0);
+            }
+            episodes.setNumColumns(config.screenWidthDp<540?3:Math.max(3,(config.screenWidthDp-300)/100));
+        }
+    }
+
     private void buildHome() {
+        layoutDirty=false;
         boolean rebuilding=page!=null;
         pageLight=TvDesign.light;
         saved=new VodShelf(prefs.getString("saved","[]"));
@@ -398,7 +431,8 @@ public final class VodActivity extends Activity {
         }
         page=box(true);
         backdrop(page);
-        page.setPadding(px(20),px(12),px(20),0);
+        int side=getResources().getConfiguration().screenWidthDp<540?10:20;
+        page.setPadding(px(side),px(12),px(side),0);
         LinearLayout header=box(false);
         ImageView mark=new ImageView(this);
         mark.setImageResource(R.drawable.yingqi_mark);
@@ -437,12 +471,12 @@ public final class VodActivity extends Activity {
         page.addView(strip(filters),-1,px(50));
         feature=box(false);
         feature.setBackground(surface(this,SELECTED,BORDER,14,1));
-        feature.setPadding(px(23),px(7),px(22),px(7));
+        feature.setPadding(px(side),px(7),px(side),px(7));
         banner=new ImageView(this);
         thumbnail=new ImageView(this);
         thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
         int screenHeight=getResources().getConfiguration().screenHeightDp;
-        int height=Math.max(112,Math.min(204,screenHeight-398));
+        int height=side==10?144:Math.max(112,Math.min(204,screenHeight-398));
         LinearLayout copy=box(true);
         copy.setGravity(Gravity.CENTER_VERTICAL);
         heroCaption=label("热门推荐",12,WHITE,true);
@@ -1218,6 +1252,7 @@ public final class VodActivity extends Activity {
     }
 
     private void load(Callable<String> task) {
+        batch.cancel(disconnects);
         int token=++epoch;
         status.setText("正在读取配置…");
         pool.execute(()->{
@@ -1303,7 +1338,11 @@ public final class VodActivity extends Activity {
     private String healthKey(Source source){
         return "health."+UUID.nameUUIDFromBytes(source.url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
+    private SearchBatch batch=new SearchBatch();
+    private final ExecutorService disconnects=Executors.newSingleThreadExecutor();
     private void request(int number) {
+        batch.cancel(disconnects);
+        SearchBatch active=batch=new SearchBatch();
         main.removeCallbacks(refreshCards);
         int token=++epoch;
         pending=sources.size();
@@ -1311,7 +1350,7 @@ public final class VodActivity extends Activity {
         render(number==1);
         if (pending==0) return;
         String term=keyword;
-        for (Source s:sources) pool.execute(()->{
+        for (Source s:sources) active.submit(pool,()->{
             if (epoch!=token) return;
             try {
                 String url=query(s,"pg",String.valueOf(number));
@@ -1322,7 +1361,7 @@ public final class VodActivity extends Activity {
                     return;
                 }
                 try{
-                    List<Film> items=searchResults(films(s,fetch(url)),term);
+                    List<Film> items=searchResults(films(s,fetch(url,active)),term);
                     prefs.edit().remove(id).remove(id+"until").apply();
                     runOnUiThread(()->received(token,items));
                 }catch(Exception e){
@@ -1395,6 +1434,8 @@ public final class VodActivity extends Activity {
         }
         if (mode==0&&!movieTab&&!category.equals("短剧")) heat.sort(visible);
         filter.apply(visible);
+        if(mode==0&&!keyword.isEmpty())
+            visible.sort(Comparator.comparingInt(f->relevance(f.title,keyword)));
         if(!expandedChart.isEmpty()){
             List<Film> rankedFilms=DiscoveryRows.all(expandedChart,visible);
             visible.clear();visible.addAll(rankedFilms);
@@ -1488,6 +1529,8 @@ public final class VodActivity extends Activity {
         options.clear();
         alternatives.clear();
         openLine=0;
+        JSONObject last=history.entries.get(f.key());
+        if(last!=null&&last.optString("site").equals(f.source.url))openLine=Math.max(0,last.optInt("route",0));
         if (f.source!=VodHeat.CHART && grouped.containsKey(f.key())) alternatives.addAll(grouped.get(f.key()));
         if (f.source!=VodHeat.CHART && !alternatives.contains(f)) alternatives.add(0,f);
         remaining=sources.size();
@@ -1546,9 +1589,39 @@ public final class VodActivity extends Activity {
         if(remaining==0&&choosing)finishChoice(id);
     }
 
+    private long routeStarted;
+    private boolean rendered;
+    private int stalls;
+    private String metricKey(Film film,int index){return healthKey(film.source)+".route."+index+".";}
+    private void startTiming(){
+        routeStarted=android.os.SystemClock.elapsedRealtime();rendered=false;stalls=0;
+    }
+    private void notePerformance(boolean first){
+        int at=currentIndex();
+        if(at<0)return;
+        String k=metricKey(current,at);
+        int elapsed=first?(int)Math.min(60000,android.os.SystemClock.elapsedRealtime()-routeStarted):prefs.getInt(k+"start",0);
+        if(!first)stalls++;
+        prefs.edit().putInt(k+"start",elapsed).putInt(k+"stalls",stalls).putLong(k+"at",System.currentTimeMillis()).apply();
+        for(VodChoice c:options)if(c.index==at&&current.source.url.equals(c.film.source.url)){
+            c.stalls=stalls;c.firstFrame=elapsed;
+        }
+    }
+    private int currentIndex(){
+        for(VodChoice c:options)if(c.route()==line)return c.index;
+        return routes.indexOf(line);
+    }
     private void register(Film film,List<Line> found,long ms) {
         for (int n=0;n<found.size();n++) {
             VodChoice choice=new VodChoice(film,found,n,ms);
+            String k=metricKey(film,n);
+            if(System.currentTimeMillis()-prefs.getLong(k+"at",0)<86400000L){
+                choice.firstFrame=prefs.getInt(k+"start",0);
+                choice.stalls=prefs.getInt(k+"stalls",0);
+            }
+            JSONObject previous=history.entries.get(film.key());
+            choice.remembered=previous!=null&&previous.optString("site").equals(film.source.url)
+                    &&previous.optInt("route",-1)==n&&VodShelf.match(choice.route().labels,previous.optString("label"))>=0;
             options.add(choice);
             String url=choice.route().urls.get(0);
             if (film==selected||n>1||!url.toLowerCase(Locale.ROOT).contains(".m3u8")) continue;
@@ -1620,7 +1693,9 @@ public final class VodActivity extends Activity {
         reversed=false;
         detailPage=box(false);
         backdrop(detailPage);
-        detailPage.setPadding(px(24),px(18),px(24),px(18));
+        boolean narrow=getResources().getConfiguration().screenWidthDp<540;
+        int inset=narrow?12:24;
+        detailPage.setPadding(px(inset),px(18),px(inset),px(18));
         LinearLayout art=box(true);
         ImageView cover=new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -1630,9 +1705,9 @@ public final class VodActivity extends Activity {
         poster(cover,f);
         int h=Math.min(318,getResources().getConfiguration().screenHeightDp-110);
         art.addView(cover,px(h*7/10),px(h));
-        detailPage.addView(art);
+        if(!narrow)detailPage.addView(art);
         LinearLayout pane=box(true);
-        pane.setPadding(px(24),0,0,0);
+        pane.setPadding(narrow?0:px(24),0,0,0);
         detailPage.addView(pane,new LinearLayout.LayoutParams(0,-1,1));
         if(detailScore.isEmpty())detailScore=f.score;
         TextView heading=label(f.title,24,TEXT,true);
@@ -1686,7 +1761,7 @@ public final class VodActivity extends Activity {
         info=label("正在获取选集…",13,MUTED,false);
         pane.addView(info,-1,px(28));
         episodes=new GridView(this);
-        episodes.setNumColumns(Math.max(3,(getResources().getConfiguration().screenWidthDp-h*7/10-80)/100));
+        episodes.setNumColumns(narrow?3:Math.max(3,(getResources().getConfiguration().screenWidthDp-h*7/10-80)/100));
         episodes.setHorizontalSpacing(px(6)); episodes.setVerticalSpacing(px(6));
         episodes.setSelector(new android.graphics.drawable.ColorDrawable(0));
         episodes.setOnItemClickListener((parent,v,i,id)->play(f,line,reversed?line.urls.size()-1-i:i,0));
@@ -1740,7 +1815,11 @@ public final class VodActivity extends Activity {
         routes=found;
         for (int i=0;i<routes.size();i++) {
             int n=i;
-            String prefix=f.source.name+"  ·  线路 "+(n+1);
+            String k=metricKey(f,n);
+            int elapsed=prefs.getInt(k+"start",0);
+            boolean recent=System.currentTimeMillis()-prefs.getLong(k+"at",0)<86400000L;
+            String speed=recent&&elapsed>0?String.format(Locale.ROOT," · 首帧 %.1fs · 卡顿 %d",elapsed/1000.0,prefs.getInt(k+"stalls",0)):"";
+            String prefix=f.source.name+"  ·  线路 "+(n+1)+speed;
             Button route=chip(linesBar,prefix,()->selectLine(n));
             quality(found.get(n).urls.get(0),q->{
                 if (token!=detailToken) return;
@@ -2075,7 +2154,7 @@ public final class VodActivity extends Activity {
             @Override public View getView(int p,View recycled,ViewGroup parent) {
                 TextView t=label(getItem(p),13,TEXT,false);
                 t.setGravity(Gravity.CENTER);
-                t.setLayoutParams(new AbsListView.LayoutParams(-1,px(38)));
+                t.setLayoutParams(new AbsListView.LayoutParams(-1,px(getResources().getBoolean(R.bool.mobile_app)?46:38)));
                 android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
                 bg.addState(new int[]{android.R.attr.state_selected},surface(VodActivity.this,WHITE,0,14,0));
                 bg.addState(new int[]{},surface(VodActivity.this,getItem(p).equals(last==null?"":last.optString("label"))?FOCUS:0x22ffffff,0,14,0));
@@ -2099,6 +2178,7 @@ public final class VodActivity extends Activity {
         choosing=false;
         detailCover=null;
         detailPage=null;
+        if(layoutDirty)buildHome();
         main.post(checkTheme);
         setContentView(page);
         readRecent();
@@ -2360,6 +2440,7 @@ public final class VodActivity extends Activity {
         screen.requestFocus();
         clearGuard();incompatible.clear();
         watch.start(session,this::retryPlayback);
+        startTiming();
         session.setMediaItems(playlist(f,l),pos,ms);
         nowPlaying();
         player.addListener(new Player.Listener(){
@@ -2373,7 +2454,16 @@ public final class VodActivity extends Activity {
             @Override public void onPlaybackStateChanged(int state) {
                 if (player!=session) return;
                 main.removeCallbacks(stalled);
-                if (state==Player.STATE_BUFFERING) main.postDelayed(stalled,12000);
+                if (state==Player.STATE_BUFFERING){
+                    if(rendered&&session.getPlayWhenReady()){
+                        long generation=routeStarted;
+                        main.postDelayed(()->{
+                            if(player==session&&generation==routeStarted&&session.getPlayWhenReady()
+                                &&session.getPlaybackState()==Player.STATE_BUFFERING)notePerformance(false);
+                        },900);
+                    }
+                    main.postDelayed(stalled,12000);
+                }
                 if(state==Player.STATE_READY){
                     stopWaiting();
                     if(previousRoute!=null&&DiscoveryRows.mismatch(expectedDuration,session.getDuration())){
@@ -2387,11 +2477,15 @@ public final class VodActivity extends Activity {
                 if (state==Player.STATE_ENDED) overlay.show(false);
             }
             @Override public void onRenderedFirstFrame() {
-                if (player==session) {checkBreaks();overlay.previewFrame();}
+                if (player==session) {
+                    if(!rendered){rendered=true;notePerformance(true);}
+                    checkBreaks();overlay.previewFrame();
+                }
                 android.util.Log.i("YingqiCinema","First frame rendered");
             }
             @Override public void onMediaItemTransition(MediaItem item,int reason) {
                 if(player==session){
+                    startTiming();
                     introChecked=false;media.approachingNext=false;
                     countdown.setVisibility(View.GONE);
                     cancelNext=false;
@@ -2412,6 +2506,7 @@ public final class VodActivity extends Activity {
             @Override public void onPlayerError(PlaybackException error) {
                 if (player!=session) return;
                 loading.setLoading(false);
+                PlaybackJournal.record(VodActivity.this,"影视 · "+PlaybackJournal.describe(error));
                 main.post(()->{ if (player==session && session.getPlayerError()==error) retryPlayback(); });
             }
         });
@@ -2434,6 +2529,8 @@ public final class VodActivity extends Activity {
         try {
             history.checkpoint(current,line.labels.get(player.getCurrentMediaItemIndex()),player.getCurrentPosition(),
                     player.getDuration(),player.getPlaybackState()==Player.STATE_ENDED);
+            JSONObject row=history.entries.get(current.key());
+            if(row!=null&&currentIndex()>=0)row.put("route",currentIndex());
             prefs.edit().putString("history",history.json()).apply();
         } catch (Exception ignored) {}
     }
@@ -2454,7 +2551,7 @@ public final class VodActivity extends Activity {
         player=null;
         screen=null;
         controls=null;
-        if (changedSource) {
+        if (changedSource||layoutDirty) {
             changedSource=false;
             showDetail(current);
             return;
@@ -2513,6 +2610,7 @@ public final class VodActivity extends Activity {
         checks.shutdownNow();
         posters.shutdownNow();
         stopInput();
+        batch.cancel(disconnects);disconnects.shutdown();
         pool.shutdownNow();
         if (player!=null) { screen.removeCallbacks(skipBreak); controls.hide(); player.release(); }
         super.onDestroy();

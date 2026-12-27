@@ -16,6 +16,20 @@ final class MatchCard extends FrameLayout {
     private static final Pattern START=Pattern.compile("(?<![0-9])(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?![0-9])");
     private final MatchArtwork image;
     private final PosterCache posters;
+    private final java.util.List<Runnable> deferred=new java.util.ArrayList<>();
+    private void defer(String url,PosterCache.Target view){
+        if(!url.isEmpty())deferred.add(()->posters.load(url,view));
+    }
+    private boolean requestedPreview;
+    void loadArt(boolean lite){
+        if(lite&&!hasFocus()){
+            if(!requestedPreview&&!deferred.isEmpty())deferred.remove(0).run();
+            requestedPreview=true;
+            return;
+        }
+        for(Runnable load:deferred)load.run();
+        deferred.clear();
+    }
     private final TextView dot;
     private Runnable refreshArt;
     void artReady(){if(hasFocus()&&refreshArt!=null)refreshArt.run();}
@@ -104,7 +118,7 @@ final class MatchCard extends FrameLayout {
         setForeground(rim);
         image=new MatchArtwork(c,first.sport,first.title.hashCode());
         addView(image,-1,-1);
-        posters.load(cover,image);
+        defer(cover,image);
         LinearLayout stack=new LinearLayout(c);
         stack.setOrientation(LinearLayout.VERTICAL);
         stack.setPadding(d(16),d(12),d(16),d(12));
@@ -125,7 +139,7 @@ final class MatchCard extends FrameLayout {
             Badge leagueIcon=new Badge(c,"");
             LinearLayout.LayoutParams icon=new LinearLayout.LayoutParams(d(18),d(18));
             icon.rightMargin=d(5);top.addView(leagueIcon,icon);
-            posters.load(first.leagueBadge,leagueIcon);
+            defer(first.leagueBadge,leagueIcon);
         }
         top.addView(compactLabel(c,(followed?"★  ":"")+league,12,0xffced1db,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!clock.isEmpty()){
@@ -199,7 +213,7 @@ final class MatchCard extends FrameLayout {
         row.setGravity(Gravity.CENTER_VERTICAL);
         Badge badge=new Badge(getContext(),name);
         row.addView(badge,d(26),d(26));
-        if(!url.isEmpty())posters.load(url,badge);
+        if(!url.isEmpty())defer(url,badge);
         TextView team=compactLabel(getContext(),name.trim(),getResources().getConfiguration().screenWidthDp<820?15:17,WHITE,true);
         team.setPadding(d(8),0,0,0);
         team.setShadowLayer(d(4),0,1,0xaa000000);

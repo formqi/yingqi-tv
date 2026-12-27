@@ -88,6 +88,8 @@ public final class MainActivity extends Activity {
     private final Map<String,String> automaticNames = new LinkedHashMap<>();
     private final LinkedHashSet<String> requestedNames = new LinkedHashSet<>();
     private final ExecutorService chatWork = Executors.newSingleThreadExecutor();
+    private final ExecutorService mirrorWork=Executors.newFixedThreadPool(2);
+    private final ExecutorService neighborPool=Executors.newSingleThreadExecutor();
     private final ExecutorService qualityWork = Executors.newFixedThreadPool(4);
     private final ExecutorService favoriteWork = Executors.newSingleThreadExecutor();
     private final ExecutorService catalogWork = Executors.newFixedThreadPool(5);
@@ -162,7 +164,16 @@ public final class MainActivity extends Activity {
     private final Runnable routeTimeout = () -> finishRouteSearch(true);
     private boolean mobile;
 
+    private String restoredRoom="";
+    @Override protected void onSaveInstanceState(Bundle state){
+        if(watching&&!sportsReplay&&!catchupMode&&player!=null&&player.getPlayWhenReady()){
+            String key=televisionPlayback&&televisionStationIndex>=0?televisionStationTag(televisionStationIndex):activeRoom;
+            if(recent.items.containsKey(key))state.putString("watching18",key);
+        }
+        super.onSaveInstanceState(state);
+    }
     @Override public void onCreate(Bundle state) {
+        if(state!=null)restoredRoom=state.getString("watching18","");
         super.onCreate(state);
         android.app.ActivityManager manager=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
         android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();
@@ -217,12 +228,15 @@ public final class MainActivity extends Activity {
         readFavoriteNames("favoriteCustomNames",customNames);
         readFavoriteNames("favoriteAutomaticNames",automaticNames);
         SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        normalizeFavorites();
+        io.execute(()->HaixingPortal.discover(false));
         routes = new RouteMemory(guidePrefs().getString("routes","[]"),System.currentTimeMillis());
         probes=new RouteProbes(qualityWork,routes);
         updates=new AppUpdates(this,io,mobile);
         TvDesign.apply(guidePrefs().getInt("theme",DEFAULT_THEME));
         handler.postDelayed(()->{ if(foreground && !watching) updates.check(false); },5000);
         recent = new MatchGuide.Recent(guidePrefs().getString("recent","[]"));
+        subscriptions.addAll(guidePrefs().getStringSet("follows18",Collections.emptySet()));
         teams.addAll(guidePrefs().getStringSet("teams",Collections.emptySet()));
 
         danmakuEnabled = preferences.getBoolean("danmakuEnabled",true);
@@ -234,7 +248,10 @@ public final class MainActivity extends Activity {
         android.os.Looper.myQueue().addIdleHandler(()->{
             if(!isDestroyed()){
                 prepareTelevision();
-                if(!fromMatch&&foreground&&!watching&&!showSaved&&!showTelevision&&guidePrefs().getBoolean("resumeStation",false)){
+                if(!fromMatch&&foreground&&!watching&&!showSaved&&!showTelevision&&recent.items.containsKey(restoredRoom)){
+                    if(restoredRoom.startsWith("tv:")||restoredRoom.startsWith("tv-import:"))reopenStation(restoredRoom);
+                    else openRoom(restoredRoom,recent.items.get(restoredRoom));
+                }else if(!fromMatch&&foreground&&!watching&&!showSaved&&!showTelevision&&guidePrefs().getBoolean("resumeStation",false)){
                     String savedStation=guidePrefs().getString("lastStation","");
                     if(!savedStation.isEmpty())reopenStation(savedStation);
                 }
@@ -302,9 +319,13 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        if(resumePicker!=null&&!watching){
+            ReplayPicker picker=resumePicker;resumePicker=null;
+            picker.show();
+        }
         handler.post(themeTick);
-        handler.post(()->{if(!isDestroyed()&&foreground)refreshShelf();});
         if(roomDanmaku!=null && danmakuEnabled)roomDanmaku.enable();
+        if(resumeRecovery&&watching){resumeRecovery=false;reloaded=false;recoverLive();}
         if(resumeLive && player!=null){resumeLive=false;player.play();}
         if(watching&&scoreCard!=null)handler.postDelayed(updateScore,scoreInterval());
         if (dirtyFeeds && page!=null) renderIfLive();
@@ -314,6 +335,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         foreground = false;
+        saveReplay(false);
+        if(replayWait!=null&&replayWait.isShowing()){
+            resumePicker=checkingPicker;
+            replayWait.dismiss();
+        }
+        cancelStage();
         handler.removeCallbacks(themeTick);
         handler.removeCallbacks(refreshTick);
         handler.removeCallbacks(renderCatalog);
@@ -323,8 +350,29 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
+    private final LinkedHashSet<String> subscriptions=new LinkedHashSet<>();
+    private boolean noFollows(){return teams.isEmpty()&&subscriptions.isEmpty();}
+    private void manageFollows(){
+        java.util.Set<String> choices=new java.util.TreeSet<>(subscriptions);
+        for(List<SportsCatalog.Event> events:directory.values())for(SportsCatalog.Event event:events){
+            if(!event.competition.isEmpty())choices.add("联赛 · "+event.competition);
+            String voice=commentator(event);
+            if(!voice.isEmpty())choices.add("主播 · "+voice);
+        }
+        if(choices.isEmpty()){UiFeedback.show(this,"暂无可关注的联赛或主播",1800);return;}
+        String[] keys=choices.toArray(new String[0]),titles=keys.clone();
+        for(int i=0;i<keys.length;i++)titles[i]=(subscriptions.contains(keys[i])?"★  ":"＋  ")+keys[i];
+        new YingqiDialog.Builder(this).setTitle("联赛和主播 · 再选取消关注").setItems(titles,(d,i)->{
+            if(!subscriptions.remove(keys[i]))subscriptions.add(keys[i]);
+            guidePrefs().edit().putStringSet("follows18",new LinkedHashSet<>(subscriptions)).apply();
+            if(noFollows())onlyFollowed=false;
+            resetListing();
+            UiFeedback.show(this,subscriptions.contains(keys[i])?"已关注":"已取消关注",1600);
+        }).setNegativeButton("关闭",null).show();
+    }
     private boolean followed(List<SportsCatalog.Event> group) {
-        for (SportsCatalog.Event item : group) if (MatchGuide.follows(teams,item.title)) return true;
+        for (SportsCatalog.Event item : group) if (MatchGuide.follows(teams,item.title)
+                ||subscriptions.contains("联赛 · "+item.competition)||subscriptions.contains("主播 · "+commentator(item)))return true;
         return false;
     }
 
@@ -436,7 +484,7 @@ public final class MainActivity extends Activity {
     }
 
     private void persistTeams() {
-        if (teams.isEmpty()) onlyFollowed=false;
+        if (noFollows()) onlyFollowed=false;
         guidePrefs().edit().putStringSet("teams",new LinkedHashSet<>(teams)).apply();
         syncReminders();
         resetListing();
@@ -555,6 +603,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showHome() {
+        ReplayPicker back=sportsReplay?activePicker:null;
+        saveReplay(false);
+        activePicker=null;
         cancelRoomCheck();returnRoom="";
         cancelDial();
         TvDesign.apply(guidePrefs().getInt("theme",DEFAULT_THEME));
@@ -562,6 +613,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(updateScore);
         scoreEvent=null;scoreCard=null;
         watching = false;
+        sportsReplay=false;
         if (televisionStationIndex >= 0 && !televisionFilter.equals(TV_GROUPS[6]) && !includesTelevisionGroup(TV_GROUPS[televisionGroup(televisionStationIndex)])) {
             televisionFilter = televisionStationIndex >= importedStationStart
                     ? TV_GROUPS[0] : TV_GROUPS[televisionGroup(televisionStationIndex)];
@@ -645,7 +697,7 @@ public final class MainActivity extends Activity {
             televisionFilterRow.addView(tab, chipSpace(dp(39)));
         }
         televisionFilters = mobile ? horizontalScroller(televisionFilterRow) : televisionFilterRow;
-        page.addView(televisionFilters, new LinearLayout.LayoutParams(-1, dp(43)));
+        page.addView(televisionFilters, new LinearLayout.LayoutParams(-1, dp(mobile?50:43)));
 
         sportsFilters = row();
         sportsFilters.setPadding(dp(4),0,0,dp(3));
@@ -666,22 +718,28 @@ public final class MainActivity extends Activity {
         TvDesign.icon(competitionButton,R.drawable.nav_filter);
         sportsFilters.addView(competitionButton,chipSpace(dp(39)));
         followedButton=button("只看关注",()->{
-            if (teams.isEmpty()) { editTeams(); return; }
+            if (noFollows()) { editTeams(); return; }
             onlyFollowed=!onlyFollowed;
             resetListing();
         });
         sportsFilters.addView(followedButton,chipSpace(dp(39)));
         sportsFilters.addView(button("我的主队",this::myTeams),chipSpace(dp(39)));
+        sportsFilters.addView(button("联赛和主播",this::manageFollows),chipSpace(dp(39)));
         sportsFilters.addView(button("七天赛程",()->schedule(sport.equals("电竞")?"全部":sport,onlyFollowed)),chipSpace(dp(39)));
+        sportsFilters.addView(button("赛事回放",this::recordings),chipSpace(dp(39)));
         sportsRow=horizontalScroller(sportsFilters);
-        page.addView(sportsRow,new LinearLayout.LayoutParams(-1,dp(44)));
+        page.addView(sportsRow,new LinearLayout.LayoutParams(-1,dp(mobile?50:44)));
         cardScroll = new ScrollView(this);
         cardScroll.setFillViewport(true);
+        cardScroll.getViewTreeObserver().addOnScrollChangedListener(this::queueArtwork);
         list = column();cardShape="";
         list.setPadding(0,dp(7),0,dp(13));
         cardScroll.addView(list);
         page.addView(cardScroll,new LinearLayout.LayoutParams(-1,0,1));
         populate();
+        if(back!=null)handler.post(()->{
+            if(!watching&&foreground&&!isDestroyed())back.show();
+        });
         if (showTelevision) televisionNavigation.requestFocus();
         else if (showSaved) savedNavigation.requestFocus();
         else tabs.get(sport).requestFocus();
@@ -747,7 +805,7 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams chipSpace(int height) {
-        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2,height);
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2,mobile?Math.max(height,dp(44)):height);
         space.setMarginEnd(dp(TvDesign.CONTROL_GAP));
         return space;
     }
@@ -813,47 +871,39 @@ public final class MainActivity extends Activity {
 
     private final List<List<SportsCatalog.Event>> cardGroups=new ArrayList<>();
     private final List<MatchCard> activeCards=new ArrayList<>();
-    private String cardShape="",shelfStamp="";
-    private int tracked;
-    private final List<org.json.JSONObject> resumeTitles=new ArrayList<>();
-    private void refreshShelf(){
-        SharedPreferences prefs=getSharedPreferences("cinema",MODE_PRIVATE);
-        String savedJson=prefs.getString("saved","[]"),history=prefs.getString("history","[]");
-        String stamp=savedJson.hashCode()+"/"+history.hashCode();
-        if(stamp.equals(shelfStamp))return;
-        shelfStamp=stamp;
-        List<VodCatalog.Source> sites=ReplayGuide.enabled(prefs);
-        tracked=new VodShelf(savedJson).updateCount(sites);
-        resumeTitles.clear();
-        for(org.json.JSONObject film:new VodShelf(history).entries.values()){
-            if(film.optLong("ms")<=0)continue;
-            for(VodCatalog.Source site:sites)if(site.url.equals(film.optString("site"))){
-                resumeTitles.add(0,film);break;
-            }
-        }
-        if(page!=null&&!watching&&!showTelevision&&!showSaved)populate();
-    }
+    private String cardShape="";
     private void continueRow(){
         LinearLayout track=row();
-        if(tracked>0)track.addView(button("追剧更新 · "+tracked,()->startActivity(
-            new android.content.Intent(this,VodActivity.class).putExtra("updates",true))),chipSpace(dp(38)));
-        for(org.json.JSONObject film:resumeTitles){
-            if(track.getChildCount()>=3)break;
-            Button b=button(film.optString("vod_name")+"  "+film.optString("label"),()->startActivity(
-                new android.content.Intent(this,VodActivity.class).putExtra("replay",film.toString())));
-            b.setMaxWidth(dp(200));b.setTag("film:"+film.optString("key"));track.addView(b,chipSpace(dp(38)));
-        }
-        for(String key:recent.items.keySet()){
-            boolean tv=key.startsWith("tv:")||key.startsWith("tv-import:");
-            if(!tv&&!isCatalogFavorite(key)&&!LiveSource.valid(key))continue;
-            Button b=button(recent.items.get(key),()->{if(tv)reopenStation(key);else openRoom(key,recent.items.get(key));});
-            b.setMaxWidth(dp(210));b.setTag("continue:"+key);track.addView(b,chipSpace(dp(38)));
-            if(track.getChildCount()>=8)break;
+        for(String key:SportsHistory.row(recent.items.keySet())){
+            Button b=button(recent.items.get(key),()->openRoom(key,recent.items.get(key)));
+            b.setMaxWidth(dp(210));
+            b.setTag("continue:"+key);
+            track.addView(b,chipSpace(dp(38)));
         }
         if(track.getChildCount()==0)return;
         track.addView(text("  继续观看    ",14,MUTED),0);
+        track.setPadding(dp(4),0,dp(6),0);
         track.setGravity(Gravity.CENTER_VERTICAL);
         list.addView(horizontalScroller(track),new LinearLayout.LayoutParams(-1,dp(48)));
+    }
+    private final Runnable artworkPass=()->{
+        if(showSaved||showTelevision||watching||isDestroyed())return;
+        boolean lite=guidePrefs().getBoolean("lite",false);
+        android.graphics.Rect bounds=new android.graphics.Rect();
+        for(int pass=0;pass<3;pass++){
+            for(int i=0;i<activeCards.size();i++){
+                MatchCard card=activeCards.get(i);
+                if(!card.isAttachedToWindow())continue;
+                List<SportsCatalog.Event> items=cardGroups.get(i);
+                boolean popular=followed(items)||items.get(0).competition.matches(".*(英超|欧冠|西甲|NBA|CBA|世界杯).*");
+                int priority=card.hasFocus()?0:card.getGlobalVisibleRect(bounds)?1:popular&&!lite?2:3;
+                if(priority==pass)card.loadArt(lite);
+            }
+        }
+    };
+    private void queueArtwork(){
+        handler.removeCallbacks(artworkPass);
+        handler.postDelayed(artworkPass,75);
     }
     private void clearCards(){
         cancelWarm();
@@ -862,19 +912,32 @@ public final class MainActivity extends Activity {
     }
     private boolean patchCards(List<List<SportsCatalog.Event>> groups){
         if(activeCards.size()!=Math.min(groups.size(),visibleCards))return false;
+        List<Integer> changed=new ArrayList<>();
         for(int i=0;i<activeCards.size();i++){
             List<SportsCatalog.Event> old=cardGroups.get(i),fresh=groups.get(i);
-            if(old.size()!=fresh.size())return false;
+            if(old.size()!=fresh.size()){changed.add(i);continue;}
             for(int j=0;j<old.size();j++){
                 SportsCatalog.Event a=old.get(j),b=fresh.get(j);
                 if(!a.id.equals(b.id)||!a.source.equals(b.source)||!a.title.equals(b.title)
                     ||!a.detail.equals(b.detail)||!a.favoriteUrl.equals(b.favoriteUrl)
                     ||!a.homeBadge.equals(b.homeBadge)||!a.awayBadge.equals(b.awayBadge)
                     ||!a.leagueBadge.equals(b.leagueBadge)||!a.phase.equals(b.phase)||a.kickoff!=b.kickoff
-                    ||a.homeScore.isEmpty()!=b.homeScore.isEmpty()||a.awayScore.isEmpty()!=b.awayScore.isEmpty())return false;
+                    ||!a.cover.equals(b.cover)||!a.competition.equals(b.competition)
+                    ||a.homeScore.isEmpty()!=b.homeScore.isEmpty()||a.awayScore.isEmpty()!=b.awayScore.isEmpty()){
+                    changed.add(i);break;
+                }
             }
         }
         for(int i=0;i<activeCards.size();i++){
+            if(changed.contains(i)){
+                MatchCard old=activeCards.get(i);
+                LinearLayout parent=(LinearLayout)old.getParent();
+                int slot=parent.indexOfChild(old);
+                if(old.hasFocus())cancelWarm();
+                parent.removeViewAt(slot);
+                addCardAt(parent,groups.get(i),i,slot);
+                continue;
+            }
             List<SportsCatalog.Event> row=cardGroups.get(i);
             row.clear();row.addAll(groups.get(i));
             MatchCard card=activeCards.get(i);
@@ -914,7 +977,7 @@ public final class MainActivity extends Activity {
         sportsRow.setVisibility(sportsVisibility);
         followedButton.setSelected(onlyFollowed);
         followedButton.setText(onlyFollowed?"★ 只看关注":"只看关注");
-        followedButton.setVisibility(teams.isEmpty()?View.GONE:View.VISIBLE);
+        followedButton.setVisibility(noFollows()?View.GONE:View.VISIBLE);
         sourcesButton.setText(SportsCatalog.ALL.equals(source)?"信号源":source);
         sourcesButton.setSelected(!SportsCatalog.ALL.equals(source));
         if(showSaved||showTelevision)TvDesign.backdrop(page);
@@ -937,7 +1000,7 @@ public final class MainActivity extends Activity {
                 if (!SportsCatalog.ALL.equals(source) && !source.equals(provider)) continue;
                 if (loading.contains(provider)) pending++;
                 else if (feedErrors.containsKey(provider)) unavailable++;
-                else if (directory.containsKey(provider)) connected++;
+                else if (directory.containsKey(provider)&&!directory.get(provider).isEmpty()) connected++;
                 List<SportsCatalog.Event> events = directory.get(provider);
                 if (events == null) continue;
                 MatchListing.append(cards,events,sport,competition,search,provider);
@@ -965,13 +1028,24 @@ public final class MainActivity extends Activity {
                 java.util.Comparator<List<SportsCatalog.Event>> fav=(a,b)->Boolean.compare(preferredVoice(b),preferredVoice(a));
                 ordered.sort(fav);rest.sort(fav);
             }
+            if(guidePrefs().getBoolean("voiceRank",true)){
+                promoteVoices(ordered);promoteVoices(rest);
+            }
             int priorityCount=ordered.size();
             ordered.addAll(rest);
             if(priorityCount>0&&!onlyFollowed)followedButton.setText("★ 只看关注 · "+priorityCount);
-            String shape=columns+"|"+visibleCards+"|"+ordered.size()+"|"+sport+"|"+competition+"|"+source+"|"+query+"|"+onlyFollowed+"|"+teams+"|"+recent.items+"|"+shelfStamp;
-            if(!ordered.isEmpty()&&shape.equals(cardShape)&&patchCards(ordered))return;
+            String shape=columns+"|"+visibleCards+"|"+Math.min(visibleCards+1,ordered.size())+"|"+sport+"|"+competition+"|"+source+"|"+query+"|"+onlyFollowed+"|"+teams+"|"+subscriptions+"|"+SportsHistory.row(recent.items.keySet());
+            if(!ordered.isEmpty()&&shape.equals(cardShape)&&patchCards(ordered)){
+                if(focusTag!=null){
+                    View restored=list.findViewWithTag(focusTag);
+                    if(restored!=null&&!restored.hasFocus())restored.requestFocus();
+                }
+                queueArtwork();
+                return;
+            }
             clearCards();
             cardShape=shape;
+            queueArtwork();
             if(!onlyFollowed&&query.isEmpty()&&(sport.equals("全部")||sport.equals("足球"))&&source.equals(SportsCatalog.ALL)&&competition.equals(Competition.ALL))continueRow();
             for (List<SportsCatalog.Event> group : ordered) {
                 if (i >= visibleCards) break;
@@ -1043,9 +1117,12 @@ public final class MainActivity extends Activity {
     }
 
     private void addCard(LinearLayout line, List<SportsCatalog.Event> group) {
-        cardGroups.add(group);
-        MatchCard card = new MatchCard(this,group,posters,followed(group));
-        activeCards.add(card);
+        addCardAt(line,group,-1,-1);
+    }
+    private void addCardAt(LinearLayout line,List<SportsCatalog.Event> group,int index,int slot){
+        MatchCard card=new MatchCard(this,group,posters,followed(group));
+        if(index<0){cardGroups.add(group);activeCards.add(card);}
+        else{cardGroups.set(index,group);activeCards.set(index,card);}
         String key=String.valueOf(card.getTag());
         String score=card.score();
         if(!score.isEmpty()){
@@ -1062,6 +1139,7 @@ public final class MainActivity extends Activity {
                 }
                 return;
             }
+            card.loadArt(false);
             handler.postDelayed(()->spotlight(card,group.get(0)),105);
             handler.removeCallbacks(pendingWarm);
             pendingWarm=()->warmCard(card,group.get(0));
@@ -1074,9 +1152,20 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0,dp(mobile?145:getResources().getConfiguration().screenWidthDp>=1250?169:157),1);
         position.setMargins(dp(6),dp(6),dp(6),dp(6));
-        line.addView(card,position);
+        line.addView(card,slot,position);
     }
 
+    private void followRow(LinearLayout panel,YingqiDialog dialog,String kind,String value){
+        if(value.isEmpty())return;
+        String key=kind+" · "+value;
+        SettingsRows.action(panel,key,subscriptions.contains(key)?"取消关注":"关注",()->{
+            dialog.dismiss();
+            if(!subscriptions.remove(key))subscriptions.add(key);
+            guidePrefs().edit().putStringSet("follows18",new LinkedHashSet<>(subscriptions)).apply();
+            if(noFollows())onlyFollowed=false;
+            resetListing();
+        });
+    }
     private void matchSheet(List<SportsCatalog.Event> group,Object tag){
         SportsCatalog.Event item=group.get(0);
         LinearLayout panel=column();
@@ -1088,6 +1177,8 @@ public final class MainActivity extends Activity {
         panel.addView(text(score+"    "+StreamHealth.time(item.kickoff,System.currentTimeMillis(),item.phase),20,TEXT));
         SettingsRows.action(panel,"进入直播",group.size()+" 个房间",()->{dialog.dismiss();chooseRoom(group,tag);});
         if(!item.favoriteUrl.isEmpty())SettingsRows.action(panel,"收藏直播间","",()->{dialog.dismiss();save(item.favoriteUrl,"");});
+        followRow(panel,dialog,"联赛",item.competition);
+        followRow(panel,dialog,"主播",commentator(item));
         String[] names=item.title.split(" vs ",2);
         if(names.length==2){
             for(String team:names)if(!team.trim().isEmpty()){
@@ -1170,7 +1261,7 @@ public final class MainActivity extends Activity {
                 && !((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).isLowRamDevice();
     }
     private void startPreview(MatchCard card,SportsCatalog.Event event,LiveSource.Stream stream){
-        if(event!=warmed||!previewAllowed(card)||previewPlayer!=null)return;
+        if(event!=warmed||!previewAllowed(card)||previewPlayer!=null||LebSource.isRtc(stream))return;
         try{
             DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
                     .setUserAgent(LiveSource.DESKTOP_AGENT).setConnectTimeoutMs(4500).setReadTimeoutMs(5000);
@@ -1235,13 +1326,22 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private final SportsHealth health=new SportsHealth();
     private void rate(LiveSource.Stream stream,int change) {
+        if(change<=-2)SportsExtra.failed(playingEvent);
+        if(!televisionPlayback&&!sportsReplay&&change<0)health.failure(stream.url,SystemClock.elapsedRealtime());
         if(televisionPlayback&&change<0)probes.failed(stream);
         guidePrefs().edit().putString("routes",routes.record(stream,change,System.currentTimeMillis())).apply();
     }
 
     private List<Integer> preferred(List<LiveSource.Stream> options,Map<LiveSource.Stream,LineQuality> known) {
-        return routes.order(options,known,System.currentTimeMillis());
+        List<Integer> order=new ArrayList<>(routes.order(options,known,System.currentTimeMillis()));
+        long now=SystemClock.elapsedRealtime();
+        if(!televisionPlayback)order.sort(java.util.Comparator.comparingInt(i->{
+            LiveSource.Stream input=options.get(i);
+            return health.penalty(input.url,input.label,now);
+        }));
+        return order;
     }
 
     private final Map<String,java.util.Set<String>> previousRooms=new LinkedHashMap<>();
@@ -1295,6 +1395,142 @@ public final class MainActivity extends Activity {
                 handler.postDelayed(updateScore,found==null?90000:scoreInterval());
             });
         });
+    }
+    private ReplayPicker activePicker,checkingPicker,resumePicker;
+    private YingqiDialog replayWait;
+    private ReplayHistory history;
+    private boolean replayRendered;
+    private ReplayHistory replayHistory(){
+        if(history==null)history=new ReplayHistory(guidePrefs().getString("sportsReplayProgress",""));
+        return history;
+    }
+    private void saveReplay(boolean completed){
+        if(!sportsReplay||player==null||!replayRendered)return;
+        replayHistory().save(activeRoom,player.getCurrentPosition(),player.getDuration(),
+                completed||player.getPlaybackState()==Player.STATE_ENDED);
+        guidePrefs().edit().putString("sportsReplayProgress",history.encode()).apply();
+    }
+    private final Runnable checkpoint=new Runnable(){
+        @Override public void run(){
+            if(!sportsReplay||player==null)return;
+            if(player.isPlaying())saveReplay(false);
+            handler.postDelayed(this,15000);
+        }
+    };
+    private void trackCheck(YingqiDialog dialog,Future<?> task,ReplayPicker picker){
+        replayWait=dialog;checkingPicker=picker;
+        dialog.setOnDismissListener(d->{
+            task.cancel(true);
+            if(dialog==replayWait){replayWait=null;checkingPicker=null;}
+        });
+    }
+    private void recordings(){
+        YingqiDialog waiting=new YingqiDialog.Builder(this).setTitle("赛事回放")
+                .setMessage("正在读取最近 72 小时的录像…").setNegativeButton("取消",null).show();
+        Future<?> task=io.submit(()->{
+            try{
+                List<SportsExtra.Recording> rows=SportsExtra.recordings();
+                handler.post(()->{
+                    if(!waiting.isShowing()||isDestroyed())return;
+                    waiting.dismiss();
+                    new ReplayPicker(rows).show();
+                });
+            }catch(Exception failure){
+                handler.post(()->{
+                    if(!waiting.isShowing()||isDestroyed())return;
+                    waiting.dismiss();UiFeedback.show(this,"录像目录暂时无法读取，请稍后重试",2500);
+                });
+            }
+        });
+        trackCheck(waiting,task,null);
+    }
+    private final class ReplayPicker{
+        final List<SportsExtra.Recording> all;
+        String day="",league="",team="",selectedPath="";
+        boolean onlyWatched;
+        ReplayPicker(List<SportsExtra.Recording> rows){all=rows;}
+        void select(boolean dates){
+            LinkedHashSet<String> names=new LinkedHashSet<>();
+            names.add(dates?"全部日期":"全部联赛");
+            for(SportsExtra.Recording item:all)names.add(dates?item.date:item.league);
+            String[] labels=names.toArray(new String[0]);
+            new YingqiDialog.Builder(MainActivity.this).setTitle(dates?"日期":"联赛")
+                .setItems(labels,(d,i)->{
+                    if(dates)day=i==0?"":labels[i];else league=i==0?"":labels[i];
+                    show();
+                }).setNegativeButton("返回",(d,i)->show()).show();
+        }
+        private void checkRecording(SportsExtra.Recording r){
+            selectedPath=r.path;
+            YingqiDialog wait=new YingqiDialog.Builder(MainActivity.this).setTitle(r.title)
+                    .setMessage("正在检查录像线路…").setNegativeButton("取消",null).show();
+            Future<?> task=io.submit(()->{
+                List<LiveSource.Stream> verified=new ArrayList<>();
+                try{
+                    for(LiveSource.Stream line:r.play()){
+                        if(Thread.currentThread().isInterrupted())return;
+                        try{if(LineQuality.probeNetworkSpeed(line)>0)verified.add(line);}catch(Exception ignored){}
+                        if(verified.size()>=3)break;
+                    }
+                }catch(Exception ignored){}
+                handler.post(()->{
+                    if(!wait.isShowing()||isDestroyed()||!foreground)return;
+                    wait.dismiss();
+                    if(verified.isEmpty()){
+                        new YingqiDialog.Builder(MainActivity.this).setTitle(r.title)
+                            .setMessage("本场暂时没有可在应用内播放的公开录像。")
+                            .setPositiveButton("返回列表",(d,n)->show()).setNegativeButton("关闭",null).show();
+                        return;
+                    }
+                    activePicker=this;
+                    openPlayback(r.title,new SportsExtra.ReplayLookup(verified,r::play),false,"record:"+r.path);
+                });
+            });
+            trackCheck(wait,task,this);
+        }
+        void show(){
+            List<SportsExtra.Recording> matches=new ArrayList<>();
+            List<String> labels=new ArrayList<>();
+            labels.add("日期    "+(day.isEmpty()?"全部":day));
+            labels.add("联赛    "+(league.isEmpty()?"全部":league));
+            labels.add("球队    "+(team.isEmpty()?"输入队名":team));
+            ReplayHistory log=replayHistory();
+            int selected=0;
+            for(SportsExtra.Recording item:all)if(item.matches(day,league,team)){
+                String id="record:"+item.path;
+                if(onlyWatched&&!log.watched(id))continue;
+                if(item.path.equals(selectedPath))selected=labels.size();
+                long ms=log.position(id);
+                String progress=ms>0?String.format(java.util.Locale.ROOT,"续看 %d:%02d · ",ms/60000,ms/1000%60)
+                        :log.watched(id)?"已看 · ":"";
+                matches.add(item);
+                labels.add(progress+item.date.substring(5)+"   "+item.league+"   ·   "+item.title);
+            }
+            YingqiDialog browser=new YingqiDialog.Builder(MainActivity.this)
+                .setTitle((onlyWatched?"观看记录":"赛事回放")+" · 近 72 小时 · "+matches.size()+" 场")
+                .setItems(labels.toArray(new String[0]),(d,i)->{
+                    if(i<2){select(i==0);return;}
+                    if(i==2){
+                        EditText input=new EditText(MainActivity.this);input.setSingleLine(true);
+                        TvDesign.searchField(input);input.setText(team);input.setHint("输入球队名，留空显示全部");
+                        new YingqiDialog.Builder(MainActivity.this).setTitle("筛选球队").setView(input)
+                            .setPositiveButton("确定",(w,n)->{team=input.getText().toString().trim();show();})
+                            .setNegativeButton("取消",(w,n)->show()).show();
+                        return;
+                    }
+                    SportsExtra.Recording r=matches.get(i-3);
+                    checkRecording(r);
+                }).setNeutralButton(onlyWatched?"全部录像":"观看记录",(d,i)->{
+                    onlyWatched=!onlyWatched;show();
+                }).setNegativeButton("关闭",null).show();
+            if(selected>0){
+                ListView list=browser.getListView();
+                int index=selected;
+                list.post(()->{
+                    if(browser.isShowing()){list.requestFocus();list.setSelection(index);}
+                });
+            }
+        }
     }
     private void findReplay(){
         if(replayStarted||scoreEvent==null||!guidePrefs().getBoolean("replays",true))return;
@@ -1359,12 +1595,7 @@ public final class MainActivity extends Activity {
         },false,key);
     }
 
-    private static boolean isCatalogFavorite(String key) {
-        if (!key.startsWith("event:")) return false;
-        String[] parts = key.split(":", 3);
-        return parts.length == 3 && !parts[2].isEmpty()
-                && java.util.Arrays.asList(SportsCatalog.SOURCES).contains(parts[1]);
-    }
+    private static boolean isCatalogFavorite(String key) {return SportsHistory.catalog(key);}
 
     private static String favoriteSource(String key) {
         return isCatalogFavorite(key) ? key.split(":", 3)[1] : Uri.parse(key).getHost();
@@ -1574,8 +1805,8 @@ public final class MainActivity extends Activity {
             if (!supportsSport(provider)) continue;
             choices.add(provider);
             display.add(provider + (loading.contains(provider) ? " · 加载中"
-                    : feedErrors.containsKey(provider) ? " · 暂不可用" : directory.containsKey(provider)
-                    ? " · "+directory.get(provider).size()+" 条 · "+feedMs.get(provider)+" ms" : ""));
+                    : feedErrors.containsKey(provider) ? " · "+feedErrors.get(provider) : directory.containsKey(provider)
+                    ? directory.get(provider).isEmpty()?(SportsExtra.handles(provider)?" · "+SportsExtra.status(provider):" · 暂无直播"):" · "+directory.get(provider).size()+" 条 · "+feedMs.get(provider)+" ms" : ""));
         }
         new YingqiDialog.Builder(this).setTitle("信号源  ·  "+(choices.size()-1)+" 个")
                 .setSingleChoiceItems(display.toArray(new String[0]),choices.indexOf(source),(dialog,index) -> {
@@ -1597,9 +1828,17 @@ public final class MainActivity extends Activity {
                 List<SportsCatalog.Event> result = null;
                 String error = null;
                 try {
-                    result = SportsCatalog.load(provider,fixtures);
+                    result = SportsCatalog.HAIXING.equals(provider)?LiveDirectory.load(mirrorWork,partial->
+                        handler.post(()->{
+                            if(isDestroyed()||!loading.contains(provider))return;
+                            if(directory.get(provider)!=null&&!directory.get(provider).isEmpty())return;
+                            directory.put(provider,partial);
+                            dirtyFeeds=true;
+                            if(foreground&&!watching&&!showSaved&&!showTelevision)renderIfLive();
+                        })):SportsCatalog.load(provider,fixtures);
                 } catch (Exception | LinkageError ex) {
-                    error = ex.getClass().getSimpleName();
+                    Throwable cause=ex instanceof java.util.concurrent.ExecutionException&&ex.getCause()!=null?ex.getCause():ex;
+                    error = SportsExtra.problem(cause);
                     android.util.Log.w("YingqiTV", "Feed " + provider + " unavailable: " + error);
                 }
                 List<SportsCatalog.Event> events = result;
@@ -1614,7 +1853,7 @@ public final class MainActivity extends Activity {
                         directory.put(provider,events);
                         publishGames();
                         updatedAt=android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString();
-                        if (SportsCatalog.DAMI.equals(provider) || SportsCatalog.LIVE178.equals(provider) || SportsCatalog.COFFEE.equals(provider)) {
+                        if (SportsCatalog.DAMI.equals(provider) || SportsCatalog.LIVE178.equals(provider) || SportsCatalog.COFFEE.equals(provider)||SportsExtra.handles(provider)) {
                             KickoffReminder.replace(this,provider,fixtures);
                             syncReminders();
                         }
@@ -1729,6 +1968,7 @@ public final class MainActivity extends Activity {
             entry.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
             entry.setPadding(dp(17),0,dp(12),0);
             TvDesign.icon(entry,R.drawable.ctrl_picture);
+            StationLogo.bind(entry,channel,posters,guidePrefs().getBoolean("lite",false));
             entry.setContentDescription(stationName(index) + "，应用内播放");
             LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0,dp(50),1);
             space.setMargins(dp(6),dp(5),dp(6),dp(5));
@@ -1777,6 +2017,7 @@ public final class MainActivity extends Activity {
             if(tag.equals(televisionStationTag(i))){openTelevisionStation(i);return;}
         UiFeedback.show(this,"频道不在当前列表中",2200);
     }
+    private boolean sportsReplay;
     private boolean catchupMode;
     private ChannelFeeds.Meta stationMeta(int index){
         if(index<importedStationStart||feeds==null)return null;
@@ -1903,7 +2144,7 @@ public final class MainActivity extends Activity {
                 if(at<importedStationStart&&!neighbors.contains(televisionStations.get(at)))
                     neighbors.add(televisionStations.get(at));
             }
-            neighborWork=qualityWork.submit(()->{
+            neighborWork=neighborPool.submit(()->{
                 for(TelevisionChannels.Station station:neighbors)probes.warmStation(station);
             });
         },3500);
@@ -1993,7 +2234,10 @@ public final class MainActivity extends Activity {
                     CheckedTextView entry = convertView==null?YingqiDialog.entry(MainActivity.this):(CheckedTextView)convertView;
                     entry.setText(getItem(position));
                     YingqiDialog.checkMark(entry);
-                    entry.setLayoutParams(new AbsListView.LayoutParams(-1, dp(mobile ? 45 : 48)));
+                    entry.setTag(R.id.station_logo,null);
+                    entry.setCompoundDrawablesRelative(null,null,null,null);
+                    if(position<indexes.size())StationLogo.bind(entry,televisionStations.get(indexes.get(position)),posters,guidePrefs().getBoolean("lite",false));
+                    entry.setLayoutParams(new AbsListView.LayoutParams(-1, dp(48)));
                     entry.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
                     entry.setSingleLine();
                     entry.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2228,8 +2472,21 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
+    private String pendingReport;
+    private static final int SAVE_REPORT=1821;
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==SAVE_REPORT){
+            String report=pendingReport; pendingReport=null;
+            if(result!=RESULT_OK||data==null||data.getData()==null||report==null)return;
+            io.execute(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData())){
+                    out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    handler.post(()->{if(!isDestroyed())UiFeedback.show(this,"报告已保存",2000);});
+                }catch(Exception ex){handler.post(()->{if(!isDestroyed())UiFeedback.show(this,"保存失败，请尝试复制报告",2500);});}
+            });
+            return;
+        }
         if (request == IMPORT_CHANNELS && result == RESULT_OK && data != null && data.getData() != null) {
             Uri document = data.getData();
             fetchFeed(java.util.UUID.randomUUID().toString(),"",document,true);
@@ -2387,7 +2644,8 @@ public final class MainActivity extends Activity {
     }
 
     private void openRoom(String url, String title) {
-        openPlayback(title,roomLookup(url),false,url);
+        String key=HaixingPortal.canonical(url);
+        openPlayback(title,roomLookup(key),false,key);
     }
     private SportsCatalog.Playback roomLookup(String url){
         if(!isCatalogFavorite(url))return ()->LiveSource.streams(url);
@@ -2424,8 +2682,79 @@ public final class MainActivity extends Activity {
         return toggle;
     }
 
-    private void openPlayback(String title, SportsCatalog.Playback playback, boolean preferNetworkSpeed,
-                              String favoriteKey) {
+    private MatchRecovery recovery=new MatchRecovery();
+    private boolean reloaded,recovering,resumeRecovery;
+    private SportsCatalog.Playback activeLookup;
+    private SportsCatalog.Event playingEvent;
+    private boolean recoverLive(){
+        if(!watching||televisionPlayback||!foreground||isDestroyed()||activeRoom.isEmpty())return false;
+        if(sportsReplay){
+            if(reloaded||activeLookup==null)return false;
+            reloaded=true;
+            int token=roomRequest;
+            handler.post(()->{
+                if(watching&&sportsReplay&&token==roomRequest&&foreground)
+                    openPlayback(historyTitle,activeLookup,false,activeRoom,true);
+            });
+            return true;
+        }
+        if(recovering)return true;
+        if(playingEvent==null)for(List<SportsCatalog.Event> feed:directory.values())
+            for(SportsCatalog.Event event:feed)if(MatchRecovery.key(event).equals(activeRoom))playingEvent=event;
+        if(!reloaded){
+            reloaded=true;
+            recovering=true;
+            int token=roomRequest;
+            SportsCatalog.Playback lookup=activeLookup;
+            if(player!=null){liveWatch.stop();player.pause();}
+            showRoomLoading(true);
+            roomLoading.showHint("正在重新获取直播地址");
+            cancelRoomLoad();
+            roomLoad=io.submit(()->{
+                List<LiveSource.Stream> fresh=new ArrayList<>();
+                try{fresh.addAll(lookup.load());}catch(Exception ignored){}
+                handler.post(()->{
+                    if(token!=roomRequest||!watching||isDestroyed()||!recovering)return;
+                    recovering=false;
+                    if(!foreground){showRoomLoading(false);resumeRecovery=true;return;}
+                    if(fresh.isEmpty()){
+                        if(!recoverLive())recoveryFailed();
+                        return;
+                    }
+                    closeLineChooser();
+                    streams=fresh;lineQuality.clear();decodedQuality.clear();attemptedLines.clear();testedBackup=-1;
+                    lineQuality.putAll(probes.known(fresh));
+                    startLine(preferred(streams,lineQuality).get(0),true);
+                });
+            });
+            return true;
+        }
+        if(!guidePrefs().getBoolean("sameMatch",true))return false;
+        SportsCatalog.Event next=recovery.next(playingEvent,directory.values());
+        if(next==null)return false;
+        openPlayback(next.title,next.playback,false,MatchRecovery.key(next),true);
+        UiFeedback.show(this,"同场切换 · "+next.source+" "+commentator(next),2200);
+        return true;
+    }
+    private void recoveryFailed(){
+        showRoomLoading(false);
+        showPlaybackStatus("没有找到可用线路，请稍后重试");
+        showPlaybackMenu();
+    }
+    private void openPlayback(String title,SportsCatalog.Playback playback,boolean preferNetworkSpeed,String favoriteKey){
+        openPlayback(title,playback,preferNetworkSpeed,favoriteKey,false);
+    }
+    private void openPlayback(String title,SportsCatalog.Playback playback,boolean preferNetworkSpeed,
+                              String favoriteKey,boolean fallback) {
+        saveReplay(false);
+        replayRendered=false;
+        if(!favoriteKey.startsWith("record:"))activePicker=null;
+        if(!fallback)recovery=new MatchRecovery();
+        resumeLive=false;
+        reloaded=fallback;recovering=false;resumeRecovery=false;activeLookup=playback;playingEvent=null;
+        if(!preferNetworkSpeed)for(List<SportsCatalog.Event> feed:directory.values())
+            for(SportsCatalog.Event event:feed)if(MatchRecovery.key(event).equals(favoriteKey))playingEvent=event;
+
         cancelRoomCheck();returnRoom="";
         cancelWarm();
         cancelDial();
@@ -2440,12 +2769,14 @@ public final class MainActivity extends Activity {
         }
         watching = true;
         televisionPlayback = preferNetworkSpeed;
+        sportsReplay=favoriteKey.startsWith("record:");
         activeRoom=televisionPlayback?"":favoriteKey;
         carrierRetried=false;
         tunnelFailed=false;
         catchupMode=preferNetworkSpeed&&"replay".equals(favoriteKey);
         historyTitle = catchupMode?stationName(televisionStationIndex):title;
         historyKey = preferNetworkSpeed && televisionStationIndex >= 0 ? televisionStationTag(televisionStationIndex) : favoriteKey;
+        if(sportsReplay)historyKey="";
         int request = ++roomRequest;
         cancelRoomLoad();
         closeLineChooser();
@@ -2482,7 +2813,7 @@ public final class MainActivity extends Activity {
         playbackBack = button("返回", this::showHome);
         controls.addView(playbackBack,chipSpace(dp(40)));
         controls.addView(button("重新检查", () -> openPlayback(title, playback, preferNetworkSpeed, favoriteKey)),chipSpace(dp(40)));
-        controls.addView(button("换线路", this::showLineChooser),chipSpace(dp(40)));
+        controls.addView(button(HaixingPortal.modern(favoriteKey)?"线路与画质":"换线路", this::showLineChooser),chipSpace(dp(40)));
         playbackButton = button("暂停", () -> {
             if (player == null) return;
             if (player.getPlayWhenReady()) player.pause();
@@ -2490,13 +2821,16 @@ public final class MainActivity extends Activity {
         });
         playbackButton.setVisibility(View.GONE);
         controls.addView(playbackButton,chipSpace(dp(40)));
-        controls.addView(button("弹幕", this::showDanmakuSettings),chipSpace(dp(40)));
+        if(sportsReplay){
+            Button speed=button("倍速",this::replayOptions);
+            controls.addView(speed,chipSpace(dp(40)));
+        }else controls.addView(button("弹幕", this::showDanmakuSettings),chipSpace(dp(40)));
         controls.addView(button("信息",()->{
             if(player!=null && activeTransfer!=null) info=new PlaybackInfo(this,player,activeTransfer,monitor);
         }),chipSpace(dp(40)));
-        if (!televisionPlayback&&!favoriteKey.isEmpty()) controls.addView(favoriteButton(favoriteKey, title),chipSpace(dp(40)));
+        if (!sportsReplay&&!televisionPlayback&&!favoriteKey.isEmpty()) controls.addView(favoriteButton(favoriteKey, title),chipSpace(dp(40)));
         int[] icons={R.drawable.ctrl_back,R.drawable.nav_refresh,R.drawable.ctrl_source,R.drawable.ctrl_pause,
-                R.drawable.ctrl_chat,R.drawable.ctrl_info,R.drawable.ctrl_star};
+                sportsReplay?R.drawable.ctrl_speed:R.drawable.ctrl_chat,R.drawable.ctrl_info,R.drawable.ctrl_star};
         for(int i=0;i<controls.getChildCount();i++){
             View child=controls.getChildAt(i);
             if(child instanceof Button)TvDesign.control((Button)child,icons[i-(mobile?0:1)]);
@@ -2535,13 +2869,14 @@ public final class MainActivity extends Activity {
         showRoomLoading(true);
         if (televisionStationIndex >= 0 && !mobile) playbackStage.requestFocusFromTouch();
         else playbackBack.requestFocus();
+        final boolean recording=sportsReplay;
         roomLoad = io.submit(() -> {
             try {
                 List<LiveSource.Stream> result = playback.load();
-                if (result.isEmpty()) throw new java.io.IOException("当前房间没有公开可播放的直播。");
+                if (result.isEmpty()) throw new java.io.IOException(recording?"本场暂无可在应用内播放的公开录像":"当前房间没有公开可播放的直播。");
                 if(preferNetworkSpeed&&!probes.prepared(result))probes.orderTelevisionLines(result);
                 Map<LiveSource.Stream,LineQuality> known=probes.known(result);
-                boolean fast=known.values().stream().anyMatch(q->q.height>=1080);
+                boolean fast=!HaixingPortal.modern(result.get(0).referer)&&known.values().stream().anyMatch(q->q.height>=1080);
                 Map<LiveSource.Stream, LineQuality> measured = preferNetworkSpeed
                         ? Collections.emptyMap() : fast?known:probes.probeInitialQualities(result);
                 handler.post(() -> {
@@ -2549,10 +2884,15 @@ public final class MainActivity extends Activity {
                     streams = result;
                     lineQuality.putAll(measured);
                     startLine(preferNetworkSpeed ? 0 : preferred(streams, lineQuality).get(0), true);
-                    if(fast&&!preferNetworkSpeed&&known.size()<result.size()){
+                    if(fast&&!HaixingPortal.modern(result.get(0).referer)&&!preferNetworkSpeed&&known.size()<result.size()){
                         roomLoad=io.submit(()->{
                             Map<LiveSource.Stream,LineQuality> more=probes.probeInitialQualities(result);
-                            handler.post(()->{if(request==roomRequest&&watching)lineQuality.putAll(more);});
+                            handler.post(()->{if(request!=roomRequest||!watching||streams!=result||result.isEmpty())return;
+                                lineQuality.putAll(more);refreshLineRows();
+                                int best=preferred(result,lineQuality).get(0);
+                                LineQuality higher=lineQuality.get(result.get(best)),current=lineQuality.get(result.get(line));
+                                if(foreground&&higher!=null&&current!=null&&higher.height>current.height)
+                                    UiFeedback.show(this,"发现 "+higher.height+"P · 可在换源中选择线路 "+(best+1),3800);});
                             return null;
                         });
                     }
@@ -2561,11 +2901,13 @@ public final class MainActivity extends Activity {
                 Thread.currentThread().interrupt();
             } catch (Exception | LinkageError ex) {
                 String message = ex.getMessage();
-                boolean offline = message != null && (message.startsWith("主播") || message.startsWith("当前房间") || message.startsWith("开播了"));
-                if (!offline) android.util.Log.w("YingqiTV", "Could not load the room", ex);
+                boolean offline = message != null && (message.startsWith("本场暂无")||message.startsWith("主播") || message.startsWith("当前房间") || message.startsWith("开播了"));
+                if (!offline) android.util.Log.w("YingqiTV", "Could not load the room: "+ex.getClass().getSimpleName());
                 handler.post(() -> {
                     if (!isDestroyed() && request == roomRequest) {
-                        if(undoSwitch())return;
+                        PlaybackJournal.record(MainActivity.this,ex instanceof HaixingPortal.UnsupportedStream?"无原生线路":offline?"房间未开播":ex instanceof java.net.SocketTimeoutException?"网络超时":"直播地址获取失败");
+                        if(ex instanceof HaixingPortal.UnsupportedStream)reloaded=true;
+                        if(!recording&&(undoSwitch()||((!offline||ex instanceof HaixingPortal.UnsupportedStream)&&recoverLive())))return;
                         showRoomLoading(false);
                         showPlaybackStatus(offline ? message : "连接失败，请重新检查。");
                     }
@@ -2596,6 +2938,13 @@ public final class MainActivity extends Activity {
                     if (index != line || player == null || player.getPlayerError() != null
                             || player.getPlaybackState() == Player.STATE_ENDED) startLine(index, false);
                 }).setNegativeButton("关闭", null).create();
+        if(!mobile){
+            dialog.getWindow().setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            dialog.getWindow().setDimAmount(.22f);
+            WindowManager.LayoutParams lp=dialog.getWindow().getAttributes();
+            lp.x=dp(18);lp.width=Math.min(dp(410),getResources().getDisplayMetrics().widthPixels-dp(36));
+            dialog.getWindow().setAttributes(lp);
+        }
         lineDialog = dialog;
         dialog.setOnDismissListener(ignored -> {
             if (lineDialog == dialog) {
@@ -2607,6 +2956,7 @@ public final class MainActivity extends Activity {
             }
         });
         dialog.show();
+        if(!mobile)dialog.getWindow().setLayout(Math.min(dp(410),getResources().getDisplayMetrics().widthPixels-dp(36)),-2);
         List<LiveSource.Stream> unmeasured = new ArrayList<>();
         for (LiveSource.Stream stream : streams) {
             if (!lineQuality.containsKey(stream) && !decodedQuality.containsKey(stream)
@@ -2638,33 +2988,61 @@ public final class MainActivity extends Activity {
             LiveSource.Stream stream = streams.get(i);
             LineQuality selected = decodedQuality.get(stream);
             LineQuality offered = lineQuality.get(stream);
-            String quality = offered == null ? "分辨率待识别" : offered.display();
+            String quality = offered == null ? LineQuality.advertised(stream) : offered.display();
             if (selected != null) quality = selected.display() + (offered != null && offered.adaptive
                     ? " · " + offered.display() : "");
             String sourceLabel = LineQuality.tier(stream.label);
             lineAdapter.add((i + 1) + ". " + sourceLabel + " · " + LineQuality.protocol(stream)
-                    + " · " + quality + (supportsDanmaku(stream) ? " · 弹幕" : ""));
+                    + " · " + quality + (supportsDanmaku(stream) ? " · 弹幕" : "")
+                    + (!televisionPlayback&&health.penalty(stream.url,stream.label,SystemClock.elapsedRealtime())>0?" · 暂不推荐":""));
         }
         lineAdapter.notifyDataSetChanged();
     }
 
     private static boolean supportsDanmaku(LiveSource.Stream stream) {
-        return androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)
+        return HaixingChat.supports(stream)||androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)
                 && (LiveSource.isDirectoryRoom(stream.referer) || KqtDanmaku.supports(stream.referer));
     }
 
-    private void startLine(int index, boolean autoFallback) {
-        releasePlayer();
-        line = index;
-        applyFit();
-        attemptedLines.add(index);
+    private ExoPlayer staging;
+    private Runnable stageTimeout,pictureCheck;
+    private void cancelStage(){
+        if(stageTimeout!=null)handler.removeCallbacks(stageTimeout);
+        stageTimeout=null;
+        if(staging!=null){ExoPlayer old=staging;staging=null;old.release();}
+    }
+
+    private void startLine(int index,boolean autoFallback){
+        startLine(index,autoFallback,null,null,null,0);
+    }
+    private void startLine(int index,boolean automatic,ExoPlayer prepared,
+                           RoomLoadingView.LineTransfer preparedTransfer,HlsSegmentClock preparedClock,long began){
+        cancelStage();
+        final boolean autoFallback=automatic||!televisionPlayback;
+        boolean stage=prepared==null&&!automatic&&!televisionPlayback&&!sportsReplay&&player!=null
+                &&player.isPlaying()&&index!=line&&!guidePrefs().getBoolean("lite",false)
+                &&!guidePrefs().getBoolean("tunnel",false)&&!LebSource.isRtc(streams.get(index))
+                &&!((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).isLowRamDevice();
+        if(!stage){
+            saveReplay(false);
+            replayRendered=false;
+            if(!automatic)attemptedLines.clear();
+            releasePlayer();
+            line=index;
+            recovering=false;
+            applyFit();
+            attemptedLines.add(index);
+        }
         LiveSource.Stream stream = streams.get(index);
-        notice.setVisibility(View.GONE);
-        playbackButton.setVisibility(View.GONE);
-        RoomLoadingView.LineTransfer transfer = new RoomLoadingView.LineTransfer();
-        activeTransfer=transfer;
-        roomLoading.setTransfer(transfer);
-        showRoomLoading(true);
+        RoomLoadingView.LineTransfer transfer=preparedTransfer!=null?preparedTransfer:new RoomLoadingView.LineTransfer();
+        if(!stage){
+            notice.setVisibility(View.GONE);
+            playbackButton.setVisibility(View.GONE);
+            activeTransfer=transfer;
+            roomLoading.setTransfer(transfer);
+            showRoomLoading(prepared==null);
+            playerView.setVisibility(View.VISIBLE);
+        }
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent(LiveSource.DESKTOP_AGENT)
                 .setConnectTimeoutMs(8000)
@@ -2674,10 +3052,11 @@ public final class MainActivity extends Activity {
             http.setDefaultRequestProperties(Collections.singletonMap("Referer", stream.referer));
         }
         HlsSegmentClock segments = null;
-        if (LiveSource.isDirectoryRoom(stream.referer)
+        if ((LiveSource.isDirectoryRoom(stream.referer)||HaixingChat.supports(stream))
                 && androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) {
             segments = new HlsSegmentClock();
         }
+        if(prepared!=null)segments=preparedClock;
         HlsSegmentClock segmentClock = segments;
         boolean carrierChannel = stream.url.startsWith(TelevisionChannels.CCTV_ORIGIN);
         boolean cable = televisionPlayback && TelevisionChannels.isCablePlaylist(stream.url);
@@ -2699,10 +3078,16 @@ public final class MainActivity extends Activity {
         boolean tunnel=!tunnelFailed&&offsetMs==0&&guidePrefs().getBoolean("tunnel",false);
         androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector=new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
         selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunnel));
+        boolean rtc=LebSource.isRtc(stream);
+        androidx.media3.datasource.DataSource.Factory sourceFactory=rtc?()->{
+            LebSource source=new LebSource(stream.url);
+            source.addTransferListener(transfer);
+            return source;
+        }:playbackData;
         ExoPlayer.Builder playerBuilder = new ExoPlayer.Builder(this,new PlaybackEngine(this,offsetMs))
                 .setTrackSelector(selector)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(playbackData));
-        MediaItem.Builder media = new MediaItem.Builder().setUri(stream.url).setMimeType(stream.mimeType);
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(sourceFactory));
+        MediaItem.Builder media = new MediaItem.Builder().setUri(rtc?"leb://live/room.flv":stream.url).setMimeType(stream.mimeType);
         if (carrierChannel) {
             // The carrier playlist contains only three ten-second segments.
             playerBuilder.setLoadControl(new DefaultLoadControl.Builder()
@@ -2714,17 +3099,46 @@ public final class MainActivity extends Activity {
                     .setMaxPlaybackSpeed(1f)
                     .build());
         }
-        if(!carrierChannel){
+        if(!carrierChannel&&!sportsReplay){
             boolean lite=guidePrefs().getBoolean("lite",false);
             int[] thresholds=PlaybackEngine.buffer(lite,routes.reliability(stream,System.currentTimeMillis())<0,
                     !televisionPlayback&&guidePrefs().getBoolean("lowLatency",false));
             playerBuilder.setLoadControl(new PlaybackEngine.Elastic(thresholds,lite));
         }
-        if(!carrierChannel && !televisionPlayback && stream.url.contains(".m3u8"))
+        if(!sportsReplay&&!carrierChannel && !televisionPlayback && stream.url.contains(".m3u8"))
             media.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(guidePrefs().getBoolean("lowLatency",false)?2300:4000).setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1.04f).build());
-        final long startedAt=SystemClock.elapsedRealtime();
-        ExoPlayer session = playerBuilder.build();
+        final long startedAt=prepared==null?SystemClock.elapsedRealtime():began;
+        ExoPlayer session=prepared!=null?prepared:playerBuilder.build();
+        if(stage){
+            staging=session;
+            UiFeedback.show(this,"正在准备新线路",1200);
+            stageTimeout=()->{
+                if(staging!=session)return;
+                rate(stream,-2);
+                cancelStage();
+                UiFeedback.show(this,"新线路未就绪，保留当前播放",2000);
+            };
+            handler.postDelayed(stageTimeout,8500);
+            session.addListener(new Player.Listener(){
+                @Override public void onPlaybackStateChanged(int state){
+                    if(staging!=session||state!=Player.STATE_READY)return;
+                    session.removeListener(this);
+                    handler.post(()->{
+                        if(staging!=session)return;
+                        if(!foreground||!watching||player==null||!player.getPlayWhenReady()||index>=streams.size()||streams.get(index)!=stream){cancelStage();return;}
+                        staging=null;
+                        startLine(index,false,session,transfer,segmentClock,startedAt);
+                    });
+                }
+                @Override public void onPlayerError(PlaybackException error){
+                    if(staging==session)handler.post(stageTimeout);
+                }
+            });
+            session.setMediaItem(media.build());
+            session.prepare();
+            return;
+        }
         player = session;
         applyFrameStrategy(session);
         monitor=new LiveMonitor(session,guidePrefs().getBoolean("adaptive",true));
@@ -2732,7 +3146,7 @@ public final class MainActivity extends Activity {
         playerView.setPlayer(session);
         connectDanmaku(stream, session, segments);
         session.addListener(new Player.Listener() {
-            private boolean ready;
+            private boolean ready=prepared!=null;
             private long lastRebuffer,lastChase;
             private boolean firstFrame;
             private long startupLimit() {
@@ -2743,7 +3157,18 @@ public final class MainActivity extends Activity {
                 if (player != session) return;
                 if (!firstFrame) {
                     firstFrame = true;returnRoom="";
-                    if(!activeRoom.isEmpty()&&!activeRoom.equals(lastGoodRoom)){
+                    if(sportsReplay){
+                        replayRendered=true;
+                        saveReplay(false);
+                        handler.postDelayed(checkpoint,15000);
+                    }
+                    if(!televisionPlayback&&!sportsReplay){
+                        watchPicture(session,stream);
+                        rememberVoice(session);
+                    }
+                    if(HaixingPortal.modern(stream.referer))android.util.Log.i("YingqiTV","海星直连 "+stream.label+" "+LineQuality.protocol(stream)+" "+session.getVideoSize().width+"x"+session.getVideoSize().height+" audio="+(session.getAudioFormat()!=null));
+                    if(rtc)android.util.Log.i("YingqiTV","原生快直播首帧 "+session.getVideoSize().width+"x"+session.getVideoSize().height+" audio="+(session.getAudioFormat()!=null));
+                    if(!sportsReplay&&!activeRoom.isEmpty()&&!activeRoom.equals(lastGoodRoom)){
                         if(!lastGoodRoom.isEmpty())alternateRoom=lastGoodRoom;
                         else for(String k:recent.items.keySet()){
                             if(!activeRoom.equals(k)&&(isCatalogFavorite(k)||LiveSource.valid(k))){alternateRoom=k;break;}
@@ -2752,6 +3177,7 @@ public final class MainActivity extends Activity {
                     }
                     if(televisionPlayback&&!catchupMode)stationStarted(session);
                     long elapsed=SystemClock.elapsedRealtime()-startedAt;
+                    PlaybackJournal.record(MainActivity.this,(televisionPlayback?"电视":"体育")+" · 首帧 "+elapsed+" ms");
                     if(elapsed<1800)rate(stream,1);
                     else if(elapsed>5000)rate(stream,-1);
                     handler.postDelayed(() -> {
@@ -2782,7 +3208,7 @@ public final class MainActivity extends Activity {
                     if (ready) lastRebuffer = now;
                     scheduleStallCheck(repeated ? REPEATED_STALL_MS : ready ? LONG_STALL_MS : startupLimit());
                 } else if (state == Player.STATE_READY) {
-                    if(ready&&!catchupMode&&!carrierChannel&&lastRebuffer>0&&session.getPlayWhenReady()
+                    if(ready&&!sportsReplay&&!catchupMode&&!carrierChannel&&lastRebuffer>0&&session.getPlayWhenReady()
                             &&session.isCurrentMediaItemLive()&&session.isCurrentMediaItemSeekable()
                             &&session.getCurrentLiveOffset()>15000&&guidePrefs().getBoolean("chase",true)
                             &&(lastChase==0||SystemClock.elapsedRealtime()-lastChase>60000)){
@@ -2799,6 +3225,7 @@ public final class MainActivity extends Activity {
                     showLineStatus(index, stream);
                     schedulePlaybackMenuHide();
                 } else if (state == Player.STATE_ENDED) {
+                    if(sportsReplay){saveReplay(true);showRoomLoading(false);showPlaybackStatus("录像播放完毕");showPlaybackMenu();return;}
                     if (televisionPlayback && autoFallback && recoverStation(session)) return;
                     showRoomLoading(false);
                     showPlaybackStatus("当前线路已结束。");
@@ -2832,7 +3259,7 @@ public final class MainActivity extends Activity {
                         }
                         scheduleStallCheck(REPEATED_STALL_MS);
                     }
-                    if (candidate < 0 && autoFallback && recoverStation(session)) return;
+                    if (candidate < 0 && autoFallback && (recoverStation(session)||recoverLive())) return;
                     roomLoading.showHint("线路响应较慢");
                 };
                 handler.postDelayed(checkPlaybackStall, delay);
@@ -2847,6 +3274,8 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPlayerError(PlaybackException error) {
                 if (player != session) return;
+                if(rtc)android.util.Log.w("YingqiTV","原生快直播失败 "+error.getErrorCodeName());
+                PlaybackJournal.record(MainActivity.this,(televisionPlayback?"电视":"体育")+" · "+PlaybackJournal.describe(error));
                 if(carrierChannel&&!carrierRetried&&error.errorCode==PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED){
                     // Request a fresh redirect from the operator without relaxing HTTP policy.
                     carrierRetried=true;
@@ -2864,15 +3293,27 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if (autoFallback && recoverStation(session)) return;
-                if(undoSwitch())return;
+                if(undoSwitch()||(autoFallback&&recoverLive()))return;
                 showRoomLoading(false);
                 playbackButton.setVisibility(View.GONE);
                 showPlaybackStatus(autoFallback ? "所有线路连接失败，可以重新检查直播状态。" : "当前线路连接失败，可以从列表选择其他线路。");
                 showPlaybackMenu();
             }
         });
-        player.setMediaItem(media.build());
-        player.prepare();
+        if(prepared!=null){
+            VideoSize size=session.getVideoSize();
+            if(size.height>0)decodedQuality.put(stream,new LineQuality(size.width,size.height,false));
+            android.util.Log.i("YingqiTV","线路预备完成 "+(index+1)+" · "+(SystemClock.elapsedRealtime()-startedAt)+" ms");
+        }
+        if(prepared==null){
+            if(sportsReplay)player.setMediaItem(media.build(),replayHistory().position(activeRoom));
+            else player.setMediaItem(media.build());
+            player.prepare();
+        }else{
+            playbackButton.setVisibility(View.VISIBLE);
+            showLineStatus(index,stream);
+            schedulePlaybackMenuHide();
+        }
         final boolean[] recovered={false};
         liveWatch.start(session,()->{
             if(session!=player||!foreground||retryStandard(session,index,autoFallback,tunnel))return;
@@ -2880,9 +3321,16 @@ public final class MainActivity extends Activity {
             int next=autoFallback?nextPlaybackLine():-1;
             if(next>=0)startLine(next,true);
             else if(!recovered[0]){
-                recovered[0]=true;session.seekToDefaultPosition();session.prepare();
+                recovered[0]=true;
+                if(sportsReplay){
+                    long position=session.getCurrentPosition();
+                    session.stop();session.seekTo(position);
+                }else session.seekToDefaultPosition();
+                session.prepare();
             }else{
                 liveWatch.stop();session.pause();
+                PlaybackJournal.record(MainActivity.this,"画面停滞 · 尝试恢复");
+                if(autoFallback&&(recoverStation(session)||recoverLive()))return;
                 showRoomLoading(false);
                 showPlaybackStatus("画面未恢复，请换线路或重新检查。");
                 showPlaybackMenu();
@@ -2891,10 +3339,68 @@ public final class MainActivity extends Activity {
         if(foreground)player.play();else resumeLive=true;
     }
 
+    private void watchPicture(ExoPlayer session,LiveSource.Stream stream){
+        if(android.os.Build.VERSION.SDK_INT<24||guidePrefs().getBoolean("lite",false)
+                ||!(playerView.getVideoSurfaceView() instanceof android.view.SurfaceView))return;
+        android.view.SurfaceView surface=(android.view.SurfaceView)playerView.getVideoSurfaceView();
+        SportsHealth samples=new SportsHealth();
+        pictureCheck=new Runnable(){
+            public void run(){
+                if(session!=player)return;
+                handler.postDelayed(this,6000);
+                if(!foreground||!session.isPlaying()||!surface.getHolder().getSurface().isValid())return;
+                Bitmap pixels=Bitmap.createBitmap(32,18,Bitmap.Config.ARGB_8888);
+                try{
+                    android.view.PixelCopy.request(surface,pixels,status->{
+                        if(status!=0||session!=player||!session.isPlaying())return;
+                        int[] rgb=new int[576];
+                        pixels.getPixels(rgb,0,32,0,0,32,18);
+                        if(samples.unchanged(rgb))health.staticPicture(stream.url,SystemClock.elapsedRealtime());
+                    },handler);
+                }catch(IllegalArgumentException ignored){}
+            }
+        };
+        handler.postDelayed(pictureCheck,6000);
+    }
     private String activeRoom="",lastGoodRoom="",alternateRoom="";
     private boolean tunnelFailed,carrierRetried;
     private String commentator(SportsCatalog.Event e){
-        return SportsCatalog.HAIXING.equals(e.source)?e.detail.trim():"";
+        return SportsCatalog.HAIXING.equals(e.source)?e.detail.trim():e.anchor.trim();
+    }
+    private void promoteVoices(List<List<SportsCatalog.Event>> groups){
+        Map<String,List<Integer>> slots=new LinkedHashMap<>();
+        for(int i=0;i<groups.size();i++){
+            SportsCatalog.Event e=groups.get(i).get(0);
+            String pair=MatchRecovery.pair(e);
+            if(!pair.isEmpty())slots.computeIfAbsent(e.sport+"/"+e.competition+"/"+pair,k->new ArrayList<>()).add(i);
+        }
+        for(List<Integer> indexes:slots.values()){
+            if(indexes.size()<2)continue;
+            List<List<SportsCatalog.Event>> items=new ArrayList<>();
+            for(int index:indexes)items.add(groups.get(index));
+            items.sort((a,b)->preferredVoice(a)==preferredVoice(b)?Integer.compare(visits(b),visits(a)):Boolean.compare(preferredVoice(b),preferredVoice(a)));
+            for(int i=0;i<items.size();i++)groups.set(indexes.get(i),items.get(i));
+        }
+    }
+    private int visits(List<SportsCatalog.Event> group){
+        int count=0;
+        for(SportsCatalog.Event e:group){
+            String name=commentator(e);
+            if(!name.isEmpty())count=Math.max(count,guidePrefs().getInt("voiceCount."+name,0));
+        }
+        return count;
+    }
+    private int voiceRequest=-1;
+    private void rememberVoice(ExoPlayer session){
+        int token=roomRequest;
+        String name=playingEvent==null?"":commentator(playingEvent);
+        if(name.isEmpty()||voiceRequest==token)return;
+        handler.postDelayed(()->{
+            if(player!=session||roomRequest!=token||!session.isPlaying()||voiceRequest==token)return;
+            voiceRequest=token;
+            String key="voiceCount."+name;
+            guidePrefs().edit().putInt(key,Math.min(100,guidePrefs().getInt(key,0)+1)).apply();
+        },30000);
     }
     private boolean preferredVoice(List<SportsCatalog.Event> group){
         String name=guidePrefs().getString("voice","");
@@ -3037,11 +3543,33 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    private void replayOptions(){
+        if(player==null)return;
+        float[] speeds={0.75f,1f,1.25f,1.5f,2f};
+        new YingqiDialog.Builder(this).setTitle("回放速度")
+            .setItems(new String[]{"0.75×","1×","1.25×","1.5×","2×"},(d,i)->{
+                if(player!=null)player.setPlaybackSpeed(speeds[i]);
+            }).setNegativeButton("关闭",null).show();
+    }
     private void quickPlay(){
+        if(sportsReplay){
+            if(player==null)return;
+            long duration=player.getDuration();
+            new YingqiDialog.Builder(this).setTitle("赛事回放 · "+player.getCurrentPosition()/60000+" 分钟")
+                .setItems(new String[]{"从头播放","回退 30 秒","快进 30 秒","播放速度"},(d,i)->{
+                    if(player==null)return;
+                    if(i==3){replayOptions();return;}
+                    long next=i==0?0:Math.max(0,player.getCurrentPosition()+(i==1?-30000:30000));
+                    player.seekTo(duration>0?Math.min(duration,next):next);player.play();
+                }).setNegativeButton("关闭",null).show();
+            return;
+        }
         LinearLayout panel=column();
         YingqiDialog menu=new YingqiDialog.Builder(this).setTitle(televisionPlayback?"节目单":"直播快捷操作")
                 .setView(panel).setNegativeButton("关闭",null).create();
-        SettingsRows.action(panel,"回到直播","",()->{
+        long offset=player==null?-1:player.getCurrentLiveOffset();
+        String behind=offset>=0&&!catchupMode?String.format(java.util.Locale.ROOT,"距直播 %.1f 秒",offset/1000.0):"";
+        SettingsRows.action(panel,"回到直播",behind,()->{
             menu.dismiss();
             if(catchupMode)openTelevisionStation(televisionStationIndex);
             else if(player!=null){player.seekToDefaultPosition();player.play();}
@@ -3080,7 +3608,7 @@ public final class MainActivity extends Activity {
             });
             String voice="";
             for(List<SportsCatalog.Event> events:directory.values())for(SportsCatalog.Event event:events){
-                if(!activeRoom.isEmpty()&&activeRoom.equals(event.favoriteUrl)&&!commentator(event).isEmpty())voice=commentator(event);
+                if(!activeRoom.isEmpty()&&activeRoom.equals(MatchRecovery.key(event))&&!commentator(event).isEmpty())voice=commentator(event);
             }
             String anchor=voice;
             String savedVoice=guidePrefs().getString("voice","");
@@ -3103,6 +3631,34 @@ public final class MainActivity extends Activity {
         menu.show();
     }
 
+    private boolean renewSubscription(ExoPlayer session,TelevisionChannels.Station station){
+        Map<String,String> urls=new LinkedHashMap<>();
+        for(String id:feeds.ids()){
+            String url=feeds.get(id,"url");
+            if(ChannelFeeds.https(url)&&feeds.belongs(id,station.addresses)&&!fetching.contains(id))urls.put(id,url);
+        }
+        if(urls.isEmpty())return false;
+        waitingForRoutes=session;
+        showRoomLoading(true);roomLoading.showHint("正在重新获取频道地址");
+        handler.postDelayed(routeTimeout,15000);
+        io.execute(()->{
+            Map<String,String> fresh=new LinkedHashMap<>();
+            for(Map.Entry<String,String> item:urls.entrySet()){
+                if(Thread.currentThread().isInterrupted())return;
+                try{fresh.put(item.getKey(),ChannelFeeds.read(item.getValue()));}catch(Exception ignored){}
+            }
+            handler.post(()->{
+                if(isDestroyed()||waitingForRoutes!=session||session!=player||!watching)return;
+                for(Map.Entry<String,String> item:fresh.entrySet()){
+                    String id=item.getKey(),url=urls.get(id);
+                    if(feeds.ids().contains(id)&&url.equals(feeds.get(id,"url")))feeds.save(id,url,item.getValue(),false);
+                }
+                reloadFeeds();
+                finishRouteSearch(true);
+            });
+        });
+        return true;
+    }
     private boolean recoverStation(ExoPlayer session) {
         if (catchupMode || !televisionPlayback || televisionStationIndex < 0 || session != player) return false;
         if (waitingForRoutes == session) return true;
@@ -3134,7 +3690,7 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            return false;
+            return renewSubscription(session,station);
         }
         searchedForStation = true;
         waitingForRoutes = session;
@@ -3151,7 +3707,8 @@ public final class MainActivity extends Activity {
         if (waitingForRoutes == null || waitingForRoutes != player || !watching) return;
         TelevisionChannels.Station station = televisionStations.get(televisionStationIndex);
         List<TelevisionChannels.Channel> updated = new ArrayList<>();
-        if (televisionStationIndex >= internationalStart) {
+        if(televisionStationIndex>=importedStationStart)updated.addAll(importedChannels);
+        else if (televisionStationIndex >= internationalStart) {
             updated.addAll(internationalUpdates);
         } else {
             updated.addAll(publicChannels);
@@ -3163,8 +3720,7 @@ public final class MainActivity extends Activity {
             if (!candidate.key.equals(station.key)) continue;
             for (String address : candidate.addresses) {
                 if (station.addresses.add(address)) {
-                    streams.add(new LiveSource.Stream("新线路", address,
-                            androidx.media3.common.MimeTypes.APPLICATION_M3U8, null));
+                    streams.add(new LiveSource.Stream("新线路", address,LiveSource.mime(address), null));
                 }
             }
         }
@@ -3211,7 +3767,17 @@ public final class MainActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if(watching&&!televisionPlayback&&getCurrentFocus()==playbackStage&&
+        if(watching&&key==KeyEvent.KEYCODE_MENU){
+            if(event.getAction()==KeyEvent.ACTION_UP&&!event.isCanceled())showLineChooser();
+            return true;
+        }
+        if(watching&&sportsReplay&&player!=null&&getCurrentFocus()==playbackStage&&
+                (key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT)){
+            if(event.getAction()==KeyEvent.ACTION_DOWN)player.seekTo(Math.max(0,player.getCurrentPosition()+
+                    (key==KeyEvent.KEYCODE_DPAD_LEFT?-15000:15000)));
+            return true;
+        }
+        if(watching&&!sportsReplay&&!televisionPlayback&&getCurrentFocus()==playbackStage&&
                 (key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_LAST_CHANNEL)){
             if(event.getAction()==KeyEvent.ACTION_UP&&!event.isCanceled())switchRoom();
             return true;
@@ -3286,8 +3852,8 @@ public final class MainActivity extends Activity {
 
     private boolean canHidePlaybackMenu() {
         return watching && playbackDock != null && playbackDock.getVisibility() == View.VISIBLE
-                && player != null && player.getPlaybackState() == Player.STATE_READY
-                && player.getPlayerError() == null && hasWindowFocus();
+                && (player != null && player.getPlaybackState() == Player.STATE_READY
+                && player.getPlayerError() == null) && hasWindowFocus();
     }
 
     private void schedulePlaybackMenuHide() {
@@ -3304,9 +3870,11 @@ public final class MainActivity extends Activity {
     }
 
     private void connectDanmaku(LiveSource.Stream stream, ExoPlayer session, HlsSegmentClock segments) {
-        if (!androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType)) return;
         RoomDanmaku.Source source;
-        if (segments != null) {
+        if(HaixingChat.supports(stream)){
+            source=RoomDanmaku.polling(handler,chatWork,new HaixingChat(stream));
+        }else if(!androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(stream.mimeType))return;
+        else if (segments != null) {
             source = new HaixingDanmaku(playbackStage, handler, chatWork, stream.referer);
         } else {
             if (!KqtDanmaku.supports(stream.referer)) return;
@@ -3483,7 +4051,7 @@ public final class MainActivity extends Activity {
         preferenceSwitch(panel,label,key,null);
     }
     private void preferenceSwitch(LinearLayout panel,String label,String key,Runnable update){
-        SettingsRows.Toggle toggle=new SettingsRows.Toggle(this,label,guidePrefs().getBoolean(key,defaultSwitch(key)));
+        SettingsRows.Toggle toggle=new SettingsRows.Toggle(this,label,guidePrefs().getBoolean(key,key.equals("voiceRank")||defaultSwitch(key)));
         toggle.setOnCheckedChangeListener((v,on)->{
             guidePrefs().edit().putBoolean(key,on).apply();
             if(update!=null)update.run();
@@ -3498,23 +4066,32 @@ public final class MainActivity extends Activity {
         YingqiDialog sheet=new YingqiDialog.Builder(this).setTitle("直播来源诊断")
                 .setNegativeButton("关闭",null).setView(panel).create();
         SettingsRows.action(panel,"重新检测","刷新赛事列表",this::refresh);
-        SettingsRows.action(panel,"导出诊断","仅含版本、来源和耗时",()->{
+        SettingsRows.action(panel,"导出诊断","不含片名和地址",()->{
             String report="映栖台 "+updates.version()+" · Android "+android.os.Build.VERSION.SDK_INT+"\n"+data.getText();
             android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("映栖台诊断",report));
             UiFeedback.show(this,"已复制诊断报告",2200);
+        });
+        SettingsRows.action(panel,"保存为文件","最近 20 条播放记录与来源状态",()->{
+            pendingReport="映栖台 "+updates.version()+" · Android "+android.os.Build.VERSION.SDK_INT+"\n"+data.getText();
+            try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"yingqi-diagnostics.txt"),SAVE_REPORT);}
+            catch(ActivityNotFoundException e){UiFeedback.show(this,"此设备不支持保存文件，请使用复制",2800);}
         });
         panel.addView(data);
         Runnable repaint=new Runnable(){
             public void run(){
                 if(!sheet.isShowing()||isDestroyed())return;
                 StringBuilder lines=new StringBuilder();
+                String recentLog=PlaybackJournal.prefs(MainActivity.this).getString("events","");
+                if(!recentLog.isEmpty())lines.append("最近播放 · 仅保存在本机\n").append(recentLog).append("\n\n直播来源\n");
                 for(String name:SportsCatalog.SOURCES){
                     lines.append(name).append("    ");
                     if(loading.contains(name))lines.append("检测中");
                     else{
-                        if(feedErrors.containsKey(name))lines.append("请求失败 · ").append(feedErrors.get(name));
-                        else if(directory.containsKey(name))lines.append(directory.get(name).size()).append(" 条赛事");
+                        if(feedErrors.containsKey(name))lines.append(feedErrors.get(name));
+                        else if(SportsExtra.handles(name)&&directory.containsKey(name)&&directory.get(name).isEmpty())lines.append(SportsExtra.status(name));
+                        else if(directory.containsKey(name))lines.append(directory.get(name).isEmpty()?"暂无直播 · ":"正常 · ").append(directory.get(name).size()).append(" 条赛事");
                         else lines.append("未检测");
                         if(feedMs.containsKey(name))lines.append("    ").append(feedMs.get(name)).append(" ms");
                     }
@@ -3581,6 +4158,10 @@ public final class MainActivity extends Activity {
         }else preferenceSwitch(panel,"低性能模式 · 减少动画和预加载","lite");
         preferenceSwitch(panel,"启动时播放上次电视频道","resumeStation");
         preferenceSwitch(panel,"分类内常看频道优先","frequent");
+        SettingsRows.Toggle sameMatch=new SettingsRows.Toggle(this,"线路失效时切换同场主播",guidePrefs().getBoolean("sameMatch",true));
+        sameMatch.setOnCheckedChangeListener((v,on)->guidePrefs().edit().putBoolean("sameMatch",on).apply());
+        SettingsRows.toggle(panel,sameMatch);
+        preferenceSwitch(panel,"同场常看主播优先","voiceRank");
         preferenceSwitch(panel,"体育低延迟 · 下次进房生效","lowLatency");
         preferenceSwitch(panel,"卡顿时预检备用线路","warmBackup");
         preferenceSwitch(panel,"多画质直播自动降档与恢复","adaptive");
@@ -3736,7 +4317,7 @@ public final class MainActivity extends Activity {
         saved.addAll(p.links.keySet());
         for(Map.Entry<String,String> entry:p.links.entrySet())
             if(!entry.getValue().isEmpty()) customNames.put(entry.getKey(),entry.getValue());
-        writeSaved();
+        normalizeFavorites();writeSaved();
         teams.addAll(p.teams);
         List<String> records=new ArrayList<>(p.history.keySet());
         Collections.reverse(records);
@@ -3788,7 +4369,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        if (mobile && !watching) showHome();
+        if (mobile && page!=null && !watching) showHome();
     }
 
     private void showPairing() {
@@ -3831,7 +4412,22 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void save(String url, String name) {
+    private void normalizeFavorites(){
+        LinkedHashSet<String> keys=new LinkedHashSet<>();
+        for(String old:saved){
+            String key=HaixingPortal.canonical(old);
+            keys.add(key);
+            if(old.equals(key))continue;
+            for(Map<String,String> names:java.util.Arrays.asList(customNames,automaticNames)){
+                String name=names.remove(old);
+                if(name!=null&&!names.containsKey(key))names.put(key,name);
+            }
+        }
+        if(!keys.equals(saved)){saved.clear();saved.addAll(keys);writeSaved();}
+    }
+
+    private void save(String raw, String name) {
+        String url=HaixingPortal.canonical(raw);
         boolean added = saved.add(url);
         boolean renamed = !name.isEmpty() && !name.equals(customNames.put(url,name));
         if (added || renamed) writeSaved();
@@ -3903,6 +4499,7 @@ public final class MainActivity extends Activity {
         favoriteWork.shutdownNow();
         chatWork.shutdownNow();
         qualityWork.shutdownNow();
+        neighborPool.shutdownNow();mirrorWork.shutdownNow();
         posters.close();
         super.onDestroy();
     }
@@ -3915,6 +4512,10 @@ public final class MainActivity extends Activity {
         }
     }
     private void releasePlayer() {
+        handler.removeCallbacks(checkpoint);
+        cancelStage();
+        if(pictureCheck!=null)handler.removeCallbacks(pictureCheck);
+        pictureCheck=null;
         liveWatch.stop();resumeLive=false;
         if(monitor!=null){monitor.close();monitor=null;}
         if(warmingLine!=null){warmingLine.cancel(true);warmingLine=null;}

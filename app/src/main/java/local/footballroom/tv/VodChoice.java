@@ -8,7 +8,11 @@ final class VodChoice {
     final List<Line> lines;
     final int index;
     final long latency;
-    int height;
+    int height,firstFrame,stalls;
+    boolean remembered;
+    static int penalty(int firstFrame,int stalls){
+        return Math.min(8,stalls)*1500+Math.max(0,firstFrame-1800);
+    }
     boolean failed;
 
     VodChoice(Film film,List<Line> lines,int index,long latency) {
@@ -45,6 +49,9 @@ final class VodChoice {
 
     private int compare(VodChoice other) {
         if (failed!=other.failed) return failed?1:-1;
+        if(remembered!=other.remembered)return remembered?-1:1;
+        int cost=Integer.compare(penalty(firstFrame,stalls)/1200,penalty(other.firstFrame,other.stalls)/1200);
+        if(cost!=0)return cost;
         if (height!=other.height) return Integer.compare(other.height,height);
         return Long.compare(latency,other.latency);
     }

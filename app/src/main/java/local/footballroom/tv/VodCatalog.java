@@ -113,16 +113,18 @@ final class VodCatalog {
         }
     }
 
-    static String fetch(String url) throws IOException {
+    static String fetch(String url) throws IOException {return fetch(url,null);}
+    static String fetch(String url,SearchBatch batch) throws IOException {
         if (!secure(url)) throw new IOException("HTTPS required");
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         try {
+            if(batch!=null)batch.track(c);
             c.setConnectTimeout(5000);
             c.setReadTimeout(12000);
             c.setInstanceFollowRedirects(false);
             if (c.getResponseCode()!=200) throw new IOException("API response");
             return read(c.getInputStream());
-        } finally { c.disconnect(); }
+        } finally { if(batch!=null)batch.forget(c); c.disconnect(); }
     }
 
     static String query(Source s,String key,String value) throws Exception {
@@ -132,6 +134,11 @@ final class VodCatalog {
     private static String searchKey(String text) {
         return java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT).replaceAll("[\\p{Z}\\p{P}\\s]+","");
+    }
+
+    static int relevance(String title,String term){
+        String key=searchKey(term),value=searchKey(title);
+        return value.equals(key)?0:value.startsWith(key)?1:2;
     }
 
     // Some providers ignore wd and return their latest uploads, even on later pages.

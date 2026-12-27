@@ -124,6 +124,9 @@ final class RoomDanmaku {
                     }
                     view.updateTime(time);
                 }
+            } else if(player.isPlaying() && player.getPlaybackState()==Player.STATE_READY){
+                // Progressive FLV lacks a playlist clock. Approximate the live edge by buffered time.
+                view.updateTime(now-Math.min(30000L,Math.max(0L,player.getTotalBufferedDuration())));
             } else {
                 view.updateTime(DanmakuTimeline.UNKNOWN);
             }

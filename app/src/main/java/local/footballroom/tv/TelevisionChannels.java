@@ -27,6 +27,7 @@ final class TelevisionChannels {
     static final class Channel {
         final String name, address;
         final String catalogId;
+        String logo="";
 
         Channel(String name, String address) {
             this(name, address, "");
@@ -41,6 +42,7 @@ final class TelevisionChannels {
 
     static final class Station {
         final String key, name;
+        String logo="";
         final LinkedHashSet<String> addresses = new LinkedHashSet<>();
 
         Station(String key, String name) {
@@ -68,6 +70,7 @@ final class TelevisionChannels {
                 station = new Station(key, channel.name);
                 stations.put(key, station);
             }
+            if(station.logo.isEmpty())station.logo=channel.logo;
             station.addresses.add(channel.address);
         }
         return new ArrayList<>(stations.values());
@@ -226,21 +229,23 @@ final class TelevisionChannels {
     private static List<Channel> parse(String text, boolean publicPlaylist) {
         LinkedHashMap<String, Channel> channels = new LinkedHashMap<>();
         String name = "";
-        String catalogId = "";
+        String catalogId = "",logo="";
         for (String raw : text.split("\\r\\n|\\n|\\r")) {
             String line = raw.replace("\uFEFF", "").trim();
             if (line.startsWith("#EXT-X-")) return new ArrayList<>();
             if (line.startsWith("#EXTINF:")) {
                 name = channelName(line);
                 catalogId = catalogId(line);
+                logo=ChannelFeeds.attr(line,"tvg-logo");
             } else if (!line.isEmpty() && !line.startsWith("#")) {
                 if (isMedia(line) && (!publicPlaylist || isBroadcasterStream(line)) && !channels.containsKey(line)) {
                     String title = name.isEmpty() ? "频道 " + (channels.size() + 1) : name;
                     channels.put(line, new Channel(publicPlaylist ? publicName(title) : title, line, catalogId));
+                    if(ChannelFeeds.https(logo))channels.get(line).logo=logo;
                     if (channels.size() >= MAX_CHANNELS) break;
                 }
                 name = "";
-                catalogId = "";
+                catalogId = "";logo="";
             }
         }
         return new ArrayList<>(channels.values());

@@ -9,5 +9,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".VodActivity" android:screenOrientation="fullSensor"
+            tools:replace="android:screenOrientation" android:configChanges="orientation|screenSize|keyboardHidden"/>
     </application>
 </manifest>
