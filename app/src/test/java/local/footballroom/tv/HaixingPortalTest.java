@@ -5,6 +5,17 @@ import java.util.*;
 import org.json.*;
 
 public class HaixingPortalTest {
+    @Test public void mobileShareUsesSameAnchor(){
+        String mobile="https://m.xiaozhen9.tv/live/371793";
+        String desktop="https://sban.top/live/371793";
+        assertEquals(mobile,PhoneLink.normalize("真实足球 "+mobile+"/?from=share"));
+        for(String url:Arrays.asList(mobile,desktop)){
+            assertTrue(HaixingPortal.modern(url));
+            assertEquals("https://hx.live/live/371793",HaixingPortal.canonical(url));
+        }
+        assertTrue(ReplayGuide.sameRoom(mobile,desktop));
+        assertFalse(HaixingPortal.room("https://m.xiaozhen9.tv.example.com/live/371793"));
+    }
     @Test public void stableKeys(){
         assertEquals("https://hx.live/live/678",HaixingPortal.canonical("https://sban.top/live/678/?track=1"));
         assertEquals("https://hxty4.com/live/9",HaixingPortal.canonical("https://11254shop.top/live/9"));
@@ -19,11 +30,23 @@ public class HaixingPortalTest {
         for(String value:Arrays.asList("http://example.org","https://localhost","https://127.0.0.1","https://a@b.com","https://example.org:8443"))
             assertThrows(Exception.class,()->HaixingPortal.origin(value));
     }
+    @Test public void liveAnchorWithPlaybackFlagIsListed()throws Exception{
+        JSONObject info=new JSONObject().put("uid",371793).put("user_nickname","真实足球")
+            .put("title","阿先生VS利雅得新月").put("type",0).put("islive",1)
+            .put("is_playback",1).put("deletetime",0);
+        assertTrue(HaixingPortal.live(info));
+        List<LiveSource.Room> rooms=HaixingPortal.pages(page->new JSONObject()
+            .put("current_page",1).put("last_page",1).put("data",new JSONArray().put(info)));
+        assertEquals(1,rooms.size());
+        assertEquals("https://hx.live/live/371793",rooms.get(0).url);
+        assertFalse(HaixingPortal.live(info.put("deletetime",123)));
+        assertFalse(HaixingPortal.live(info.put("deletetime",0).put("islive",0)));
+    }
     @Test public void pagesSkipReplayAndDuplicateAnchors()throws Exception{
         List<LiveSource.Room> result=HaixingPortal.pages(page->{
             JSONArray rows=new JSONArray();
             for(int id:new int[]{1,page,3,4})rows.put(new JSONObject().put("islive",id==3?0:1)
-                .put("uid",id).put("type",id==1?0:1).put("is_playback",id==4?1:0).put("title","对阵").put("user_nickname","解说"));
+                .put("uid",id).put("type",id==1?0:1).put("is_playback",0).put("title",id==4?"对阵回放":"对阵").put("user_nickname","解说"));
             return new JSONObject().put("current_page",page).put("last_page",2).put("data",rows);
         });
         assertEquals(2,result.size());

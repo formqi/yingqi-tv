@@ -17,7 +17,7 @@ final class HaixingPortal {
     private static volatile String site=FALLBACK;
     private static volatile long checked;
     private static final Set<String> known=Collections.synchronizedSet(new LinkedHashSet<>());
-    static {known.add(ENTRY);known.add(FALLBACK);}
+    static {known.add(ENTRY);known.add(FALLBACK);known.add("https://m.xiaozhen9.tv");}
     static String canonical(String value){
         if(value==null||!value.startsWith("https://"))return value;
         try{
@@ -130,7 +130,8 @@ final class HaixingPortal {
         return new ArrayList<>(out.values());
     }
     static boolean live(JSONObject info){
-        return info.optInt("islive")==1&&info.optInt("is_playback")==0&&info.optInt("deletetime")==0;
+        // Active streams can also have is_playback=1. The directory filters explicit replay titles.
+        return info.optInt("islive")==1&&info.optInt("deletetime")==0;
     }
     static String sport(JSONObject info){
         String kind=info.optString("typeName");
