@@ -4488,6 +4488,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if(updates!=null)updates.close();
         stopPairing();
         if (televisionStationDialog != null) televisionStationDialog.dismiss();
         cancelRoomLoad();
